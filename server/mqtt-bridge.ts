@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import mqtt, { type MqttClient } from 'mqtt';
 import type {
@@ -26,7 +25,7 @@ const VALID_HOST_REGEX = /^[a-zA-Z0-9._\-]{1,253}$/;
  * Single authoritative MQTT client owned by the Node bridge (Section 6).
  *
  * Guarantees:
- *  - Unique clientId per connection: rastic-room-tracker-<random>
+ *  - Client ID: ME416-ZenGarden-MotionTracker (overridable via MQTT_CLIENT_ID)
  *  - reconnectPeriod: 2000, connectTimeout: 5000, clean: true, QoS 0
  *  - Last Will & Testament: retained {"room_status":"offline"} on configured topic
  *  - Retained publishes on all status packets
@@ -92,7 +91,7 @@ export class MqttBridge extends EventEmitter {
     const port = this.config.port;
     const topic = this.config.topic;
 
-    this.clientId = `rastic-room-tracker-${crypto.randomBytes(4).toString('hex')}`;
+    this.clientId = process.env.MQTT_CLIENT_ID?.trim() || 'ME416-ZenGarden-MotionTracker';
     const brokerUrl = `mqtt://${host}:${port}`;
 
     this.setState('reconnecting', null);
