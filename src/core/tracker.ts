@@ -49,6 +49,23 @@ export function computeRawRoomStatus(calmCount: number, chaoticCount: number): E
   return 'tie';
 }
 
+/**
+ * Computes the room activity rating on a 0 to 10 scale (0 = calm, 10 = chaotic)
+ * by balancing the calm (stationary) count against the chaotic (active) count:
+ *   - 0 people (empty)        -> 0
+ *   - All calm, 0 chaotic     -> 0
+ *   - Equal calm and chaotic  -> 5
+ *   - All chaotic, 0 calm     -> 10
+ */
+export function computeRoomRating(calmCount: number, chaoticCount: number): number {
+  const safeCalm = Math.max(0, calmCount);
+  const safeChaotic = Math.max(0, chaoticCount);
+  const total = safeCalm + safeChaotic;
+  if (total === 0) return 0;
+  const raw = (safeChaotic / total) * 10;
+  return Number(Math.min(10, Math.max(0, raw)).toFixed(1));
+}
+
 export interface TrackerFrameResult {
   tracks: TrackState[];            // All confirmed tracks (including currently occluded within grace period)
   pendingTracks: TrackState[];     // Unconfirmed tracks (< 3 hits), useful for debug overlay
@@ -57,6 +74,7 @@ export interface TrackerFrameResult {
   totalPeople: number;
   calmCount: number;
   chaoticCount: number;
+  rating: number;                  // 0 (calm) to 10 (chaotic)
   rawRoomStatus: Exclude<RoomStatus, 'offline'>;
   roomStatus: Exclude<RoomStatus, 'offline'>;
   roomStatusChanged: boolean;
@@ -364,6 +382,7 @@ export class RoomTracker {
       else calmCount++;
     }
     const totalPeople = calmCount + chaoticCount;
+    const rating = computeRoomRating(calmCount, chaoticCount);
     const rawRoomStatus = computeRawRoomStatus(calmCount, chaoticCount);
 
     let roomStatusChanged = false;
@@ -381,10 +400,11 @@ export class RoomTracker {
       }
     }
 
-    // 7. Build MQTT telemetry packet (Section 6 schema: integer un-mirrored coords)
+    // 7. Build MQTT telemetry packet (Section 6 schema + 0-10 rating)
     const packet: TelemetryPacket = {
       timestamp: wallClockIso ?? new Date().toISOString(),
       room_status: this.currentRoomStatus,
+      rating,
       total_people: totalPeople,
       calm_count: calmCount,
       chaotic_count: chaoticCount,
@@ -406,6 +426,7 @@ export class RoomTracker {
       totalPeople,
       calmCount,
       chaoticCount,
+      rating,
       rawRoomStatus,
       roomStatus: this.currentRoomStatus,
       roomStatusChanged,

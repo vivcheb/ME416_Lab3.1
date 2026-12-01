@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { isDetectionExcluded, pointInPolygon } from '../src/core/roi.ts';
-import { applyEma, computeRawRoomStatus, RoomTracker } from '../src/core/tracker.ts';
+import {
+  applyEma,
+  computeRawRoomStatus,
+  computeRoomRating,
+  RoomTracker,
+} from '../src/core/tracker.ts';
 import type { PolygonZone, RawDetection } from '../src/core/types.ts';
 import { validateTelemetryPacket } from '../src/core/validation.ts';
 import { buildRtspUrl, maskRtspUrl } from '../server/rtsp-stream.ts';
@@ -266,6 +271,39 @@ test('Packet schema validation accepts valid full & offline packets and rejects 
     occupants: [{ id: 1, x: 320.5, y: 240, norm_disp: 0.03, state: 'calm' }],
   });
   assert.equal(invalidFloatCoord.valid, false);
+});
+
+test('Room rating (0-10) accurately balances calm vs chaotic counts and validates bounds', () => {
+  assert.equal(computeRoomRating(0, 0), 0);
+  assert.equal(computeRoomRating(4, 0), 0);
+  assert.equal(computeRoomRating(3, 1), 2.5);
+  assert.equal(computeRoomRating(2, 2), 5);
+  assert.equal(computeRoomRating(1, 3), 7.5);
+  assert.equal(computeRoomRating(0, 5), 10);
+
+  const validWithRating = validateTelemetryPacket({
+    timestamp: '2026-11-18T19:30:00.000Z',
+    room_status: 'tie',
+    rating: 5,
+    total_people: 2,
+    calm_count: 1,
+    chaotic_count: 1,
+    frame: { width: 640, height: 360 },
+    occupants: [],
+  });
+  assert.equal(validWithRating.valid, true);
+
+  const invalidRating = validateTelemetryPacket({
+    timestamp: '2026-11-18T19:30:00.000Z',
+    room_status: 'chaotic',
+    rating: 12,
+    total_people: 1,
+    calm_count: 0,
+    chaotic_count: 1,
+    frame: { width: 640, height: 360 },
+    occupants: [],
+  });
+  assert.equal(invalidRating.valid, false);
 });
 
 test('RTSP URL builder encodes credentials and maskRtspUrl redacts them', () => {

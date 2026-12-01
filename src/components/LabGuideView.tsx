@@ -87,8 +87,9 @@ ffmpeg -re -stream_loop -1 -i room-sample.mp4 \\
 {`StaticJsonDocument<1024> doc;
 if (!deserializeJson(doc, payload, length)) {
   const char* status = doc["room_status"] | "offline";
+  float rating = doc["rating"] | 0.0f; // 0.0 (calm) to 10.0 (chaotic)
   int total = doc["total_people"] | 0;
-  // Drive LEDs, signage, or HVAC relay based on status
+  // Drive LEDs, Zen Garden actuators, or signage based on rating/status
 }`}
           </pre>
         </div>

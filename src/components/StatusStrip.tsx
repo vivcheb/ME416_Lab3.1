@@ -5,6 +5,7 @@ import type {
   RoomStatus,
   VideoSourceType,
 } from '../core/types';
+import { ActivityScale } from './ActivityScale';
 
 interface StatusStripProps {
   roomStatus: RoomStatus;
@@ -13,6 +14,8 @@ interface StatusStripProps {
   totalPeople: number;
   calmCount: number;
   chaoticCount: number;
+  rating: number;
+  mqttTopic: string;
   cameraState: CameraConnectionState;
   bridgeState: BridgeConnectionState;
   brokerState: BrokerConnectionState;
@@ -108,6 +111,8 @@ export function StatusStrip({
   totalPeople,
   calmCount,
   chaoticCount,
+  rating,
+  mqttTopic,
   cameraState,
   bridgeState,
   brokerState,
@@ -190,6 +195,15 @@ export function StatusStrip({
           </div>
         </div>
       </div>
+
+      {/* Visual 0 to 10 Activity Rating Scale (0 = Calm, 10 = Chaotic) */}
+      <ActivityScale
+        rating={rating}
+        calmCount={calmCount}
+        chaoticCount={chaoticCount}
+        roomStatus={roomStatus}
+        topic={mqttTopic}
+      />
 
       {/* Clean Unboxed Live Connection Telemetry Row (zero static pill boxes) */}
       <div className="liquid-glass rounded-2xl px-5 py-3 flex flex-wrap items-center justify-between gap-x-8 gap-y-2 text-xs">

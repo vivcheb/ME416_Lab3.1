@@ -221,10 +221,12 @@ async function startServer() {
 
   mqttBridge.on('published', ({ topic, payload, isStateChange }) => {
     broadcastStatus();
+    const ratingSuffix =
+      typeof payload.rating === 'number' ? ` · rating=${payload.rating.toFixed(1)}/10` : '';
     broadcastLog(
       'mqtt',
       isStateChange ? 'success' : 'info',
-      `${isStateChange ? 'State publish' : 'Heartbeat'} -> ${topic} [${payload.room_status}]`,
+      `${isStateChange ? 'State publish' : 'Heartbeat'} -> ${topic} [${payload.room_status}${ratingSuffix}]`,
       payload,
     );
   });

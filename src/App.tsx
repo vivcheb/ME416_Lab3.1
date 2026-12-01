@@ -53,6 +53,7 @@ export default function App() {
   const [roomStatus, setRoomStatus] = useState<RoomStatus>('empty');
   const [rawRoomStatus, setRawRoomStatus] = useState<RoomStatus>('empty');
   const [counts, setCounts] = useState({ total: 0, calm: 0, chaotic: 0 });
+  const [rating, setRating] = useState<number>(0);
   const [latestPacket, setLatestPacket] = useState<TelemetryPacket | null>(null);
   const [metrics, setMetrics] = useState<PerformanceMetrics>({
     streamFps: 0,
@@ -117,6 +118,7 @@ export default function App() {
   const frameSizeRef = useRef<{ width: number; height: number }>({ width: 640, height: 360 });
   const lastHeartbeatAtRef = useRef<number>(0);
   const lastPublishedStatusRef = useRef<RoomStatus | null>(null);
+  const lastPublishedRatingRef = useRef<number | null>(null);
   const autoSelectedCameraRef = useRef(false);
   const sourceEpochRef = useRef(0);
 
@@ -350,23 +352,34 @@ export default function App() {
       const detFps = recordFps(detectTimestamps, nowMs);
       emaInferenceMs = emaInferenceMs === 0 ? infMs : emaInferenceMs * 0.8 + infMs * 0.2;
 
-      // Publish immediately on debounced room_status change (< 200 ms) OR on heartbeat interval
+      // Publish immediately on debounced room_status or rating change (< 200 ms) OR on heartbeat interval
       const heartbeatMs = Math.max(1000, settingsRef.current.mqttHeartbeatIntervalSec * 1000);
       const isInitialPublish = lastPublishedStatusRef.current === null;
       const statusChanged =
         result.roomStatusChanged ||
         (!isInitialPublish && lastPublishedStatusRef.current !== result.roomStatus);
+      const ratingChanged =
+        !isInitialPublish && lastPublishedRatingRef.current !== result.rating;
 
-      if (statusChanged || isInitialPublish) {
-        const prev = lastPublishedStatusRef.current;
+      if (statusChanged || ratingChanged || isInitialPublish) {
+        const prevStatus = lastPublishedStatusRef.current;
+        const prevRating = lastPublishedRatingRef.current;
         lastPublishedStatusRef.current = result.roomStatus;
+        lastPublishedRatingRef.current = result.rating;
         lastHeartbeatAtRef.current = nowMs;
         sendTelemetryRef.current(result.packet, true);
-        if (prev && prev !== result.roomStatus) {
+        if (prevStatus && prevStatus !== result.roomStatus) {
           appendLogRef.current(
             'transition',
             result.roomStatus === 'chaotic' ? 'warn' : 'success',
-            `Room status changed: ${prev} → ${result.roomStatus} (total=${result.totalPeople}, calm=${result.calmCount}, chaotic=${result.chaoticCount})`,
+            `Room status changed: ${prevStatus} → ${result.roomStatus} (rating=${result.rating.toFixed(1)}/10, total=${result.totalPeople}, calm=${result.calmCount}, chaotic=${result.chaoticCount})`,
+            result.packet,
+          );
+        } else if (prevRating !== null && prevRating !== result.rating) {
+          appendLogRef.current(
+            'transition',
+            result.rating >= 6 ? 'warn' : 'info',
+            `Room rating updated: ${prevRating.toFixed(1)} → ${result.rating.toFixed(1)} / 10 (calm=${result.calmCount}, chaotic=${result.chaoticCount})`,
             result.packet,
           );
         }
@@ -376,7 +389,7 @@ export default function App() {
       }
 
       // Throttle React state updates to ~10 Hz while canvas overlay renders at full 60 FPS
-      if (nowMs - lastUiSyncAt >= 100 || statusChanged) {
+      if (nowMs - lastUiSyncAt >= 100 || statusChanged || ratingChanged) {
         lastUiSyncAt = nowMs;
         const stFps =
           sourceRef.current === 'ip_camera'
@@ -389,6 +402,7 @@ export default function App() {
           calm: result.calmCount,
           chaotic: result.chaoticCount,
         });
+        setRating(result.rating);
         setLatestPacket(result.packet);
         setMetrics((prev) => ({
           ...prev,
@@ -575,7 +589,9 @@ export default function App() {
     tracksRef.current = [];
     pendingTracksRef.current = [];
     lastPublishedStatusRef.current = null;
+    lastPublishedRatingRef.current = null;
     setCounts({ total: 0, calm: 0, chaotic: 0 });
+    setRating(0);
     setRoomStatus('empty');
     setRawRoomStatus('empty');
     setLatestPacket(null);
@@ -681,6 +697,8 @@ export default function App() {
           totalPeople={effectiveRoomStatus === 'offline' ? 0 : counts.total}
           calmCount={effectiveRoomStatus === 'offline' ? 0 : counts.calm}
           chaoticCount={effectiveRoomStatus === 'offline' ? 0 : counts.chaotic}
+          rating={effectiveRoomStatus === 'offline' ? 0 : rating}
+          mqttTopic={bridgeStatus?.mqttConfig.topic || 'room/activity/status'}
           cameraState={bridgeStatus?.cameraState ?? 'offline'}
           bridgeState={bridgeState}
           brokerState={bridgeStatus?.brokerState ?? 'disconnected'}

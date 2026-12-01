@@ -76,6 +76,24 @@ export function validateTelemetryPacket(input: unknown): ValidationResult {
     return { valid: false, error: 'calm_count + chaotic_count must equal total_people' };
   }
 
+  let rating: number;
+  if (obj.rating !== undefined) {
+    if (
+      typeof obj.rating !== 'number' ||
+      !Number.isFinite(obj.rating) ||
+      obj.rating < 0 ||
+      obj.rating > 10
+    ) {
+      return { valid: false, error: 'rating must be a finite number between 0 and 10' };
+    }
+    rating = Number(obj.rating.toFixed(1));
+  } else {
+    rating =
+      obj.total_people === 0
+        ? 0
+        : Number(((obj.chaotic_count / obj.total_people) * 10).toFixed(1));
+  }
+
   if (!obj.frame || typeof obj.frame !== 'object' || Array.isArray(obj.frame)) {
     return { valid: false, error: 'Missing frame dimensions object' };
   }
@@ -132,6 +150,7 @@ export function validateTelemetryPacket(input: unknown): ValidationResult {
     packet: {
       timestamp: obj.timestamp,
       room_status: roomStatus as RoomStatus,
+      rating,
       total_people: obj.total_people,
       calm_count: obj.calm_count,
       chaotic_count: obj.chaotic_count,

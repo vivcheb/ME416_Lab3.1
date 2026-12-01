@@ -134,6 +134,7 @@ export interface OccupantTelemetry {
 export interface TelemetryPacket {
   timestamp: string;
   room_status: RoomStatus;
+  rating: number; // 0 (calm) to 10 (chaotic), balanced from calm_count vs chaotic_count
   total_people: number;
   calm_count: number;
   chaotic_count: number;

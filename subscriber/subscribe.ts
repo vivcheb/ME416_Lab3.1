@@ -53,6 +53,7 @@ client.on('message', (msgTopic, payloadBuf, packet) => {
 
   // Tolerate missing fields (e.g. compact offline packets)
   const roomStatus = typeof parsed.room_status === 'string' ? parsed.room_status : 'unknown';
+  const rating = typeof parsed.rating === 'number' ? parsed.rating.toFixed(1) : '-';
   const total = typeof parsed.total_people === 'number' ? parsed.total_people : '-';
   const calm = typeof parsed.calm_count === 'number' ? parsed.calm_count : '-';
   const chaotic = typeof parsed.chaotic_count === 'number' ? parsed.chaotic_count : '-';
@@ -66,13 +67,13 @@ client.on('message', (msgTopic, payloadBuf, packet) => {
 
   if (isStatusChange) {
     console.log(
-      `\n>>> STATUS CHANGE: ${lastStatus?.toUpperCase()} -> ${roomStatus.toUpperCase()} at ${receivedAt} <<<`,
+      `\n>>> STATUS CHANGE: ${lastStatus?.toUpperCase()} -> ${roomStatus.toUpperCase()} (rating: ${rating}/10) at ${receivedAt} <<<`,
     );
   }
   lastStatus = roomStatus;
 
   console.log(
-    `${receivedAt}${retainedTag} | status=${roomStatus}${reason} | total=${total} calm=${calm} chaotic=${chaotic}`,
+    `${receivedAt}${retainedTag} | status=${roomStatus}${reason} | rating=${rating}/10 | total=${total} calm=${calm} chaotic=${chaotic}`,
   );
   console.log(`  raw: ${raw}`);
 });
