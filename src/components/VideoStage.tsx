@@ -3,11 +3,9 @@ import {
   AlertTriangle,
   Camera,
   Check,
-  Film,
   FlipHorizontal2,
   FlipVertical2,
   PenTool,
-  Plus,
   RefreshCw,
   Sparkles,
   Trash2,
@@ -15,9 +13,9 @@ import {
   X,
 } from 'lucide-react';
 import { distanceBetween } from '../core/roi';
-import type { SimBehavior, SimPreset } from '../core/simulation';
 import type {
   CameraConnectionState,
+  ManualStatusOption,
   PerformanceMetrics,
   Point,
   PolygonZone,
@@ -45,8 +43,6 @@ interface VideoStageProps {
   // Refs shared with the parent detection/tracking loop
   mjpegImgRef: React.RefObject<HTMLImageElement | null>;
   webcamVideoRef: React.RefObject<HTMLVideoElement | null>;
-  fileVideoRef: React.RefObject<HTMLVideoElement | null>;
-  simCanvasRef: React.RefObject<HTMLCanvasElement | null>;
   overlayCanvasRef: React.RefObject<HTMLCanvasElement | null>;
 
   // Live renderable state
@@ -54,23 +50,16 @@ interface VideoStageProps {
   pendingTracksRef: React.RefObject<TrackState[]>;
   frameSizeRef: React.RefObject<{ width: number; height: number }>;
 
-  // Webcam & video file state
+  // Webcam state
   webcamDevices: MediaDeviceInfo[];
   selectedWebcamId: string;
   onSelectWebcam: (deviceId: string) => void;
   webcamError: string | null;
   onRetryWebcam: () => void;
 
-  uploadedFileUrl: string | null;
-  uploadedFileName: string | null;
-  onUploadVideoFile: (file: File) => void;
-  onClearVideoFile: () => void;
-
-  // Simulation controls
-  simPreset: SimPreset;
-  onSelectSimPreset: (preset: SimPreset) => void;
-  onAddSimPerson: (behavior: SimBehavior) => void;
-  onClearSimPeople: () => void;
+  // Manual room status controls (Calm, Mild, Busy, Chaotic)
+  manualStatus: ManualStatusOption;
+  onSelectManualStatus: (status: ManualStatusOption) => void;
 
   // Metrics & detector state
   metrics: PerformanceMetrics;
@@ -93,12 +82,59 @@ function formatCleaningTimer(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-const SIM_PRESETS: Array<{ id: SimPreset; label: string }> = [
-  { id: 'calm_studio', label: 'Calm Studio' },
-  { id: 'mild', label: 'Mild' },
-  { id: 'busy', label: 'Busy' },
-  { id: 'chaotic', label: 'Chaotic' },
-  { id: 'empty_room', label: 'Empty Room' },
+const MANUAL_STATUS_OPTIONS: Array<{
+  id: ManualStatusOption;
+  label: string;
+  range: string;
+  rating: string;
+  activeClass: string;
+  idleClass: string;
+  dotClass: string;
+}> = [
+  {
+    id: 'calm',
+    label: 'Calm',
+    range: 'Rating 0–3',
+    rating: '0.0 / 10',
+    activeClass:
+      'border-teal-400 bg-gradient-to-br from-[#D9F8EE] via-[#EEFCF7] to-[#C8F3E5] text-teal-950 shadow-[0_12px_24px_-10px_rgba(13,148,136,0.34),inset_0_2px_2px_rgba(255,255,255,0.95)] ring-2 ring-teal-400/50',
+    idleClass:
+      'border-white/85 bg-white/72 text-slate-800 hover:border-teal-300 hover:bg-teal-50/75',
+    dotClass: 'bg-teal-500',
+  },
+  {
+    id: 'mild',
+    label: 'Mild',
+    range: 'Rating >3–<6',
+    rating: '5.0 / 10',
+    activeClass:
+      'border-amber-400 bg-gradient-to-br from-[#FEF1CC] via-[#FFF8E4] to-[#FDE3A7] text-amber-950 shadow-[0_12px_24px_-10px_rgba(217,119,6,0.30),inset_0_2px_2px_rgba(255,255,255,0.95)] ring-2 ring-amber-400/50',
+    idleClass:
+      'border-white/85 bg-white/72 text-slate-800 hover:border-amber-300 hover:bg-amber-50/75',
+    dotClass: 'bg-amber-500',
+  },
+  {
+    id: 'busy',
+    label: 'Busy',
+    range: 'Rating 6–9',
+    rating: '7.5 / 10',
+    activeClass:
+      'border-orange-400 bg-gradient-to-br from-[#FFE4D1] via-[#FFF2E8] to-[#FDD2B4] text-orange-950 shadow-[0_12px_24px_-10px_rgba(234,88,12,0.30),inset_0_2px_2px_rgba(255,255,255,0.95)] ring-2 ring-orange-400/50',
+    idleClass:
+      'border-white/85 bg-white/72 text-slate-800 hover:border-orange-300 hover:bg-orange-50/75',
+    dotClass: 'bg-orange-500',
+  },
+  {
+    id: 'chaotic',
+    label: 'Chaotic',
+    range: 'Rating >9',
+    rating: '10.0 / 10',
+    activeClass:
+      'border-rose-400 bg-gradient-to-br from-[#FFE0E8] via-[#FFF0F4] to-[#FFCCD9] text-rose-950 shadow-[0_12px_24px_-10px_rgba(225,29,72,0.30),inset_0_2px_2px_rgba(255,255,255,0.95)] ring-2 ring-rose-400/50',
+    idleClass:
+      'border-white/85 bg-white/72 text-slate-800 hover:border-rose-300 hover:bg-rose-50/75',
+    dotClass: 'bg-rose-500',
+  },
 ];
 
 export function VideoStage({
@@ -117,8 +153,6 @@ export function VideoStage({
   onOpenCameraSettings,
   mjpegImgRef,
   webcamVideoRef,
-  fileVideoRef,
-  simCanvasRef,
   overlayCanvasRef,
   tracksRef,
   pendingTracksRef,
@@ -128,14 +162,8 @@ export function VideoStage({
   onSelectWebcam,
   webcamError,
   onRetryWebcam,
-  uploadedFileUrl,
-  uploadedFileName,
-  onUploadVideoFile,
-  onClearVideoFile,
-  simPreset,
-  onSelectSimPreset,
-  onAddSimPerson,
-  onClearSimPeople,
+  manualStatus,
+  onSelectManualStatus,
   metrics,
   detectorStatus,
   onQuickOptimizeFps,
@@ -147,7 +175,6 @@ export function VideoStage({
   onTriggerCleaning,
 }: VideoStageProps) {
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
-  const videoUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isDrawingRoi, setIsDrawingRoi] = useState(false);
   const [draftPoints, setDraftPoints] = useState<Point[]>([]);
@@ -581,6 +608,7 @@ export function VideoStage({
 
   const isCleaningPaused = cleaningPauseRemainingSec > 0;
   const isCleaningDue = !isCleaningPaused && cleaningTimerRemainingSec === 0;
+  const isManual = source === 'manual';
   const showIpCameraUnavailable =
     !isCleaningPaused &&
     source === 'ip_camera' &&
@@ -595,10 +623,10 @@ export function VideoStage({
     ? webcamError
       ? 'offline'
       : 'streaming'
-    : 'streaming';
+    : 'manual';
 
   const lowFpsWarning =
-    source !== 'simulation' &&
+    !isManual &&
     detectorStatus.ready &&
     metrics.detectionFps > 0 &&
     metrics.detectionFps < 10;
@@ -620,7 +648,7 @@ export function VideoStage({
             >
               <option value="ip_camera">IP Camera (RTSP via Bridge)</option>
               <option value="webcam">Local Webcam (Development)</option>
-              <option value="simulation">Simulation / Video File</option>
+              <option value="manual">Manual Control</option>
             </select>
           </div>
 
@@ -642,40 +670,6 @@ export function VideoStage({
                   ))
                 )}
               </select>
-            </div>
-          )}
-
-          {source === 'simulation' && (
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => videoUploadInputRef.current?.click()}
-                className="glass-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium cursor-pointer whitespace-nowrap"
-              >
-                <Film className="h-3.5 w-3.5 text-indigo-600" aria-hidden="true" />
-                {uploadedFileName ? 'Replace Video' : 'Load Video File'}
-              </button>
-              <input
-                ref={videoUploadInputRef}
-                type="file"
-                accept="video/*"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) onUploadVideoFile(file);
-                  e.target.value = '';
-                }}
-              />
-              {uploadedFileUrl && (
-                <button
-                  type="button"
-                  onClick={onClearVideoFile}
-                  className="glass-btn inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs text-slate-600 cursor-pointer whitespace-nowrap"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  Use Synthetic Room
-                </button>
-              )}
             </div>
           )}
         </div>
@@ -717,152 +711,99 @@ export function VideoStage({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={onToggleMirror}
-            title="Flip camera horizontally (mirror)"
-            className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
-              settings.mirrorVideo
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'glass-btn text-slate-700'
-            }`}
-          >
-            <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
-            Flip H
-          </button>
-
-          <button
-            type="button"
-            onClick={onToggleFlipVertical}
-            title="Invert camera vertically (upside-down flip)"
-            className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
-              settings.flipVertical
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'glass-btn text-slate-700'
-            }`}
-          >
-            <FlipVertical2 className="h-3.5 w-3.5" aria-hidden="true" />
-            Invert V
-          </button>
-
-          {!isDrawingRoi ? (
-            <button
-              type="button"
-              onClick={() => {
-                setDraftPoints([]);
-                setIsDrawingRoi(true);
-              }}
-              className="glass-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 cursor-pointer whitespace-nowrap"
-            >
-              <PenTool className="h-3.5 w-3.5 text-rose-600" aria-hidden="true" />
-              Draw Ignore Zone
-            </button>
-          ) : (
+          {!isManual && (
             <>
               <button
                 type="button"
-                disabled={draftPoints.length < 3}
-                onClick={finishDraftZone}
-                className="pastel-3d-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                onClick={onToggleMirror}
+                title="Flip camera horizontally (mirror)"
+                className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                  settings.mirrorVideo
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'glass-btn text-slate-700'
+                }`}
               >
-                <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                Finish Zone ({draftPoints.length})
+                <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Flip H
               </button>
-              <button
-                type="button"
-                disabled={draftPoints.length === 0}
-                onClick={handleUndoPoint}
-                className="glass-btn inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-medium cursor-pointer whitespace-nowrap"
-              >
-                <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
-                Undo Point
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDraftPoints([]);
-                  setHoverPoint(null);
-                  setIsDrawingRoi(false);
-                }}
-                className="glass-btn inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs text-slate-600 cursor-pointer whitespace-nowrap"
-              >
-                Cancel
-              </button>
-            </>
-          )}
 
-          {ignoreZones.length > 0 && !isDrawingRoi && (
-            <button
-              type="button"
-              onClick={handleClearZones}
-              className="glass-btn inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-medium text-rose-700 cursor-pointer whitespace-nowrap"
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              Clear Zones
-            </button>
+              <button
+                type="button"
+                onClick={onToggleFlipVertical}
+                title="Invert camera vertically (upside-down flip)"
+                className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                  settings.flipVertical
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'glass-btn text-slate-700'
+                }`}
+              >
+                <FlipVertical2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Invert V
+              </button>
+
+              {!isDrawingRoi ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftPoints([]);
+                    setIsDrawingRoi(true);
+                  }}
+                  className="glass-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-800 cursor-pointer whitespace-nowrap"
+                >
+                  <PenTool className="h-3.5 w-3.5 text-rose-600" aria-hidden="true" />
+                  Draw Ignore Zone
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={draftPoints.length < 3}
+                    onClick={finishDraftZone}
+                    className="pastel-3d-btn inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    Finish Zone ({draftPoints.length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={draftPoints.length === 0}
+                    onClick={handleUndoPoint}
+                    className="glass-btn inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-medium cursor-pointer whitespace-nowrap"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Undo Point
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftPoints([]);
+                      setHoverPoint(null);
+                      setIsDrawingRoi(false);
+                    }}
+                    className="glass-btn inline-flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs text-slate-600 cursor-pointer whitespace-nowrap"
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
+
+              {ignoreZones.length > 0 && !isDrawingRoi && (
+                <button
+                  type="button"
+                  onClick={handleClearZones}
+                  className="glass-btn inline-flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs font-medium text-rose-700 cursor-pointer whitespace-nowrap"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  Clear Zones
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
 
-      {/* Simulation Scene Presets Bar (when synthetic room is active) */}
-      {source === 'simulation' && !uploadedFileUrl && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/55 border border-white/80 px-3.5 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-semibold text-slate-500 mr-1">Scene Preset</span>
-            {SIM_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => onSelectSimPreset(preset.id)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  simPreset === preset.id
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'text-slate-600 hover:bg-white/80 hover:text-slate-900'
-                }`}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onAddSimPerson('stationary')}
-              className="glass-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-teal-800 cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="h-3 w-3" aria-hidden="true" />
-              Calm
-            </button>
-            <button
-              type="button"
-              onClick={() => onAddSimPerson('walking')}
-              className="glass-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-rose-800 cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="h-3 w-3" aria-hidden="true" />
-              Walker
-            </button>
-            <button
-              type="button"
-              onClick={() => onAddSimPerson('pacing')}
-              className="glass-btn inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium text-amber-800 cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="h-3 w-3" aria-hidden="true" />
-              Pacing
-            </button>
-            <button
-              type="button"
-              onClick={onClearSimPeople}
-              className="glass-btn rounded-lg px-2.5 py-1 text-xs text-slate-600 cursor-pointer whitespace-nowrap"
-            >
-              Empty
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* ROI drawing helper instruction */}
-      {isDrawingRoi && (
+      {!isManual && isDrawingRoi && (
         <div className="flex items-center justify-between gap-3 rounded-xl bg-rose-50/90 border border-rose-200/80 px-3.5 py-2 text-xs text-rose-900">
           <span>
             Click on the video frame to place polygon vertices around doorways, mirrors, or windows.
@@ -874,11 +815,59 @@ export function VideoStage({
         </div>
       )}
 
-      {/* Main 16:9 Video + Exact HTML5 Canvas Overlay Stage */}
+      {/* Main 16:9 Stage: Manual 4-Status Control OR Live Camera Feed + Overlay */}
       <div
         ref={stageContainerRef}
-        className="relative aspect-video w-full overflow-hidden rounded-2xl bg-slate-900/95 border border-white/85 shadow-[0_14px_30px_-14px_rgba(52,68,110,0.28)] select-none"
+        className={`relative aspect-video w-full overflow-hidden rounded-2xl border border-white/85 shadow-[0_14px_30px_-14px_rgba(52,68,110,0.28)] select-none ${
+          isManual
+            ? 'bg-gradient-to-br from-[#F4F7FF]/95 via-[#FBF9FF]/92 to-[#EDF6FA]/95'
+            : 'bg-slate-900/95'
+        }`}
       >
+        {/* Manual Mode: Clean 4-Option Status Selector (Calm, Mild, Busy, Chaotic) */}
+        {isManual && (
+          <div className="flex h-full w-full flex-col items-center justify-center p-6 sm:p-8">
+            <div className="w-full max-w-2xl space-y-5">
+              <div className="text-center space-y-1">
+                <h3 className="text-lg font-semibold tracking-tight text-slate-900">
+                  Room Status Control
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Select a room state to publish directly over MQTT.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
+                {MANUAL_STATUS_OPTIONS.map((opt) => {
+                  const isActive = !isCleaningPaused && manualStatus === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={isCleaningPaused}
+                      onClick={() => onSelectManualStatus(opt.id)}
+                      className={`group flex flex-col items-center justify-center gap-2 rounded-2xl border p-5 text-center backdrop-blur-md transition-all duration-150 ${
+                        isCleaningPaused
+                          ? 'opacity-50 cursor-not-allowed border-white/70 bg-white/50 text-slate-500'
+                          : isActive
+                          ? `${opt.activeClass} cursor-pointer -translate-y-0.5`
+                          : `${opt.idleClass} cursor-pointer`
+                      }`}
+                    >
+                      <span
+                        className={`h-2.5 w-2.5 rounded-full ${opt.dotClass}`}
+                        aria-hidden="true"
+                      />
+                      <span className="text-base font-bold tracking-tight">{opt.label}</span>
+                      <span className="font-mono-tabular text-[11px] opacity-75">{opt.range}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Video Layer 1: IP Camera MJPEG <img> */}
         {source === 'ip_camera' && cameraConfigured && (
           <img
@@ -905,71 +894,49 @@ export function VideoStage({
           } ${source === 'webcam' && !webcamError ? 'block' : 'hidden'}`}
         />
 
-        {/* Video Layer 3: Uploaded Local Video File <video> */}
-        <video
-          ref={fileVideoRef}
-          src={uploadedFileUrl ?? undefined}
-          autoPlay
-          loop
-          playsInline
-          muted
-          controls={false}
-          className={`h-full w-full object-fill ${settings.mirrorVideo ? '-scale-x-100' : ''} ${
-            settings.flipVertical ? '-scale-y-100' : ''
-          } ${source === 'simulation' && uploadedFileUrl ? 'block' : 'hidden'}`}
-        />
-
-        {/* Video Layer 4: Built-in Synthetic Room <canvas> */}
-        <canvas
-          ref={simCanvasRef}
-          width={640}
-          height={360}
-          className={`h-full w-full object-fill ${settings.mirrorVideo ? '-scale-x-100' : ''} ${
-            settings.flipVertical ? '-scale-y-100' : ''
-          } ${source === 'simulation' && !uploadedFileUrl ? 'block' : 'hidden'}`}
-        />
-
-        {/* Exact Overlaid HTML5 Canvas for ROI polygons, Centroids, Labels & Debug trails */}
+        {/* Exact Overlaid HTML5 Canvas for ROI polygons, Centroids, Labels & Debug trails (Camera modes only) */}
         <canvas
           ref={overlayCanvasRef}
           onClick={handleCanvasClick}
           onDoubleClick={handleCanvasDoubleClick}
           onMouseMove={handleCanvasMouseMove}
           className={`absolute inset-0 h-full w-full ${
-            isDrawingRoi ? 'cursor-crosshair' : 'cursor-default'
+            isManual ? 'hidden' : isDrawingRoi ? 'cursor-crosshair' : 'cursor-default'
           }`}
         />
 
-        {/* Top-Left Measured Contrast Scrim Stream HUD (Section 3) */}
-        <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2.5 rounded-xl bg-slate-950/72 px-3 py-1.5 text-xs text-white backdrop-blur-md border border-white/15">
-          <span
-            className={`h-2 w-2 rounded-full ${
-              effectiveStreamBadgeState === 'paused'
-                ? 'bg-sky-400'
-                : effectiveStreamBadgeState === 'streaming'
-                ? 'bg-teal-400'
-                : effectiveStreamBadgeState === 'reconnecting'
-                ? 'bg-amber-400'
-                : 'bg-rose-400'
-            }`}
-            aria-hidden="true"
-          />
-          <span className="font-medium capitalize">
-            {effectiveStreamBadgeState === 'paused' ? 'Cleaning Pause' : effectiveStreamBadgeState}
-          </span>
-          <span className="text-white/40" aria-hidden="true">
-            ·
-          </span>
-          <span className="font-mono-tabular text-white/90">
-            {activeResolution.width}×{activeResolution.height}
-          </span>
-          <span className="text-white/40" aria-hidden="true">
-            ·
-          </span>
-          <span className="font-mono-tabular text-white/90">
-            {isCleaningPaused ? '0.0 FPS' : `${metrics.streamFps.toFixed(1)} FPS`}
-          </span>
-        </div>
+        {/* Top-Left Measured Contrast Scrim Stream HUD (Camera modes only) */}
+        {!isManual && (
+          <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2.5 rounded-xl bg-slate-950/72 px-3 py-1.5 text-xs text-white backdrop-blur-md border border-white/15">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                effectiveStreamBadgeState === 'paused'
+                  ? 'bg-sky-400'
+                  : effectiveStreamBadgeState === 'streaming'
+                  ? 'bg-teal-400'
+                  : effectiveStreamBadgeState === 'reconnecting'
+                  ? 'bg-amber-400'
+                  : 'bg-rose-400'
+              }`}
+              aria-hidden="true"
+            />
+            <span className="font-medium capitalize">
+              {effectiveStreamBadgeState === 'paused' ? 'Cleaning Pause' : effectiveStreamBadgeState}
+            </span>
+            <span className="text-white/40" aria-hidden="true">
+              ·
+            </span>
+            <span className="font-mono-tabular text-white/90">
+              {activeResolution.width}×{activeResolution.height}
+            </span>
+            <span className="text-white/40" aria-hidden="true">
+              ·
+            </span>
+            <span className="font-mono-tabular text-white/90">
+              {isCleaningPaused ? '0.0 FPS' : `${metrics.streamFps.toFixed(1)} FPS`}
+            </span>
+          </div>
+        )}
 
         {/* Cleaning Mode 45-Second Video Pause Overlay */}
         {isCleaningPaused && (
@@ -987,7 +954,7 @@ export function VideoStage({
                   <code className="font-mono-tabular font-semibold text-sky-800">
                     room_status: &quot;needs cleaning&quot;
                   </code>{' '}
-                  over MQTT. Video detection will resume automatically.
+                  over MQTT. Normal tracking will resume automatically.
                 </p>
               </div>
               <div className="pt-1 space-y-1.5">
@@ -1006,12 +973,11 @@ export function VideoStage({
         )}
 
         {/* Model Loading Overlay for real video modes */}
-        {(source === 'webcam' || source === 'ip_camera' || (source === 'simulation' && uploadedFileUrl)) &&
-          detectorStatus.loading && (
-            <div className="pointer-events-none absolute right-3 top-3 rounded-xl bg-slate-950/75 px-3 py-1.5 text-xs text-indigo-100 backdrop-blur-md border border-white/15">
-              Loading TensorFlow.js {settings.modelBase}…
-            </div>
-          )}
+        {(source === 'webcam' || source === 'ip_camera') && detectorStatus.loading && (
+          <div className="pointer-events-none absolute right-3 top-3 rounded-xl bg-slate-950/75 px-3 py-1.5 text-xs text-indigo-100 backdrop-blur-md border border-white/15">
+            Loading TensorFlow.js {settings.modelBase}…
+          </div>
+        )}
 
         {/* Clear Error State with Retry Button: IP Camera Unavailable */}
         {showIpCameraUnavailable && (
@@ -1023,7 +989,7 @@ export function VideoStage({
               </h3>
               <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
                 {cameraError ||
-                  'Configure CAMERA_RTSP_URL in .env or enter your camera host and sub-stream path in Camera & MQTT settings. You can also test the full pipeline in Simulation mode.'}
+                  'Configure CAMERA_RTSP_URL in .env or enter your camera host and sub-stream path in Camera & MQTT settings. You can also switch to Manual Control.'}
               </p>
               <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
                 {cameraConfigured && (
@@ -1045,10 +1011,10 @@ export function VideoStage({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onSourceChange('simulation')}
+                  onClick={() => onSourceChange('manual')}
                   className="glass-btn rounded-xl px-4 py-2 text-xs font-medium text-indigo-700 cursor-pointer"
                 >
-                  Open Simulation
+                  Manual Control
                 </button>
               </div>
             </div>
@@ -1073,10 +1039,10 @@ export function VideoStage({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onSourceChange('simulation')}
+                  onClick={() => onSourceChange('manual')}
                   className="glass-btn rounded-xl px-4 py-2 text-xs font-medium text-slate-700 cursor-pointer"
                 >
-                  Switch to Simulation
+                  Manual Control
                 </button>
               </div>
             </div>
@@ -1085,7 +1051,7 @@ export function VideoStage({
       </div>
 
       {/* Active ROI Zones List (single-zone deletion) */}
-      {ignoreZones.length > 0 && (
+      {!isManual && ignoreZones.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600">
           <span className="font-medium text-slate-700">Active Ignore Zones:</span>
           {ignoreZones.map((zone) => (
@@ -1107,9 +1073,9 @@ export function VideoStage({
       )}
 
       {/* Warnings: CPU Backend Fallback / Low FPS (< 10 FPS) / Detector Error */}
-      {(detectorStatus.isCpuFallback || lowFpsWarning || detectorStatus.error) && (
+      {!isManual && (detectorStatus.isCpuFallback || lowFpsWarning || detectorStatus.error) && (
         <div className="space-y-2">
-          {detectorStatus.isCpuFallback && source !== 'simulation' && (
+          {detectorStatus.isCpuFallback && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50/90 border border-amber-200/80 px-3.5 py-2 text-xs text-amber-950">
               <span>
                 TensorFlow.js fell back to the <strong>CPU</strong> backend because WebGL was
@@ -1135,7 +1101,7 @@ export function VideoStage({
             </div>
           )}
 
-          {detectorStatus.error && (source !== 'simulation' || uploadedFileUrl) && (
+          {detectorStatus.error && (
             <div className="rounded-xl bg-rose-50/90 border border-rose-200/80 px-3.5 py-2 text-xs text-rose-900">
               Detector notice: {detectorStatus.error}
             </div>
@@ -1173,7 +1139,7 @@ export function VideoStage({
         <div>
           <p className="text-[11px] text-slate-500">TFJS Backend</p>
           <p className="font-mono-tabular text-sm font-semibold text-slate-900 uppercase">
-            {source === 'simulation' && !uploadedFileUrl ? 'SIM ENGINE' : metrics.tfBackend}
+            {isManual ? 'MANUAL' : metrics.tfBackend}
           </p>
         </div>
       </div>

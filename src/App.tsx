@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RoomSimulation, type SimBehavior, type SimPreset } from './core/simulation';
 import { RoomTracker } from './core/tracker';
 import {
   DEFAULT_TRACKER_SETTINGS,
+  type ManualStatusOption,
   type PerformanceMetrics,
   type PolygonZone,
   type RoomStatus,
@@ -31,6 +31,16 @@ import {
 const CLEANING_TIMER_SECONDS = 3600; // 1 hour
 const CLEANING_PAUSE_SECONDS = 45;   // 45 seconds video pause
 
+const MANUAL_STATUS_PROFILES: Record<
+  ManualStatusOption,
+  { roomStatus: ManualStatusOption; rating: number; total: number; calm: number; chaotic: number }
+> = {
+  calm: { roomStatus: 'calm', rating: 0.0, total: 4, calm: 4, chaotic: 0 },
+  mild: { roomStatus: 'mild', rating: 5.0, total: 4, calm: 2, chaotic: 2 },
+  busy: { roomStatus: 'busy', rating: 7.5, total: 4, calm: 1, chaotic: 3 },
+  chaotic: { roomStatus: 'chaotic', rating: 10.0, total: 4, calm: 0, chaotic: 4 },
+};
+
 export default function App() {
   const initialStored = useMemo(() => loadPersistedConfig(), []);
 
@@ -42,10 +52,8 @@ export default function App() {
     initialStored.config.mqttPrefs,
   );
 
-  // Video & simulation states
-  const [simPreset, setSimPreset] = useState<SimPreset>('calm_studio');
-  const [uploadedFileUrl, setUploadedFileUrl] = useState<string | null>(null);
-  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  // Camera & manual status states
+  const [manualStatus, setManualStatus] = useState<ManualStatusOption>('calm');
   const [webcamDevices, setWebcamDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedWebcamId, setSelectedWebcamId] = useState<string>('');
   const [webcamError, setWebcamError] = useState<string | null>(null);
@@ -94,21 +102,17 @@ export default function App() {
     apiFetch,
   } = useBridgeSocket();
 
-  // Enable TensorFlow.js coco-ssd only for real camera/video sources (zero overhead in synthetic sim)
-  const needsTfDetector =
-    source === 'ip_camera' ||
-    source === 'webcam' ||
-    (source === 'simulation' && Boolean(uploadedFileUrl));
+  // Enable TensorFlow.js coco-ssd only for real camera sources
+  const needsTfDetector = source === 'ip_camera' || source === 'webcam';
 
   const { status: detectorStatus, detectCanvas } = useDetector(settings.modelBase, needsTfDetector);
 
   // Refs for zero-jitter high-frequency loop
   const trackerRef = useRef<RoomTracker>(new RoomTracker(settings));
-  const simRef = useRef<RoomSimulation>(new RoomSimulation('calm_studio'));
   const settingsRef = useRef<TrackerSettings>(settings);
   const ignoreZonesRef = useRef<PolygonZone[]>(ignoreZones);
   const sourceRef = useRef<VideoSourceType>(source);
-  const uploadedFileUrlRef = useRef<string | null>(uploadedFileUrl);
+  const manualStatusRef = useRef<ManualStatusOption>(manualStatus);
   const sendTelemetryRef = useRef(sendTelemetry);
   const appendLogRef = useRef(appendLog);
   const detectCanvasRef = useRef(detectCanvas);
@@ -117,8 +121,6 @@ export default function App() {
 
   const mjpegImgRef = useRef<HTMLImageElement | null>(null);
   const webcamVideoRef = useRef<HTMLVideoElement | null>(null);
-  const fileVideoRef = useRef<HTMLVideoElement | null>(null);
-  const simCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const offscreenCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const webcamStreamRef = useRef<MediaStream | null>(null);
@@ -149,8 +151,8 @@ export default function App() {
   }, [source]);
 
   useEffect(() => {
-    uploadedFileUrlRef.current = uploadedFileUrl;
-  }, [uploadedFileUrl]);
+    manualStatusRef.current = manualStatus;
+  }, [manualStatus]);
 
   useEffect(() => {
     sendTelemetryRef.current = sendTelemetry;
@@ -210,10 +212,9 @@ export default function App() {
       publishLatencyMs,
       tfBackend: detectorStatus.backend,
       modelLoaded: detectorStatus.ready,
-      modelSource:
-        source === 'simulation' && !uploadedFileUrl ? 'simulation' : detectorStatus.modelSource,
+      modelSource: source === 'manual' ? 'manual' : detectorStatus.modelSource,
     }));
-  }, [publishLatencyMs, detectorStatus, source, uploadedFileUrl]);
+  }, [publishLatencyMs, detectorStatus, source]);
 
   // ============================================================================
   // Local Webcam Management (Section 1: request stream first, then enumerateDevices + devicechange)
@@ -311,15 +312,6 @@ export default function App() {
     };
   }, [source, startWebcam, stopWebcam]);
 
-  // Revoke uploaded video object URL on unmount / change
-  useEffect(() => {
-    return () => {
-      if (uploadedFileUrl) {
-        URL.revokeObjectURL(uploadedFileUrl);
-      }
-    };
-  }, [uploadedFileUrl]);
-
   // Helper to build the compact 'needs cleaning' MQTT telemetry packet
   const buildNeedsCleaningPacket = useCallback((): TelemetryPacket => {
     const dims = frameSizeRef.current || { width: 640, height: 360 };
@@ -336,6 +328,60 @@ export default function App() {
       },
     };
   }, []);
+
+  // Helper to build a manual status telemetry packet for Calm / Mild / Busy / Chaotic
+  const buildManualStatusPacket = useCallback((option: ManualStatusOption): TelemetryPacket => {
+    const profile = MANUAL_STATUS_PROFILES[option];
+    const dims = frameSizeRef.current || { width: 640, height: 360 };
+    return {
+      timestamp: new Date().toISOString(),
+      room_status: profile.roomStatus,
+      rating: profile.rating,
+      total_people: profile.total,
+      calm_count: profile.calm,
+      chaotic_count: profile.chaotic,
+      frame: {
+        width: Math.max(1, Math.round(dims.width)),
+        height: Math.max(1, Math.round(dims.height)),
+      },
+    };
+  }, []);
+
+  const applyManualStatus = useCallback(
+    (option: ManualStatusOption, publishAsChange: boolean) => {
+      const profile = MANUAL_STATUS_PROFILES[option];
+      const packet = buildManualStatusPacket(option);
+      const prevStatus = lastPublishedStatusRef.current;
+
+      lastPublishedStatusRef.current = profile.roomStatus;
+      lastPublishedRatingRef.current = profile.rating;
+      lastHeartbeatAtRef.current = performance.now();
+
+      sendTelemetryRef.current(packet, publishAsChange);
+      setRoomStatus(profile.roomStatus);
+      setRawRoomStatus(profile.roomStatus);
+      setCounts({ total: profile.total, calm: profile.calm, chaotic: profile.chaotic });
+      setRating(profile.rating);
+      setLatestPacket(packet);
+
+      if (publishAsChange && prevStatus !== profile.roomStatus) {
+        appendLogRef.current(
+          'transition',
+          profile.roomStatus === 'chaotic' || profile.roomStatus === 'busy' ? 'warn' : 'success',
+          `Manual room status set: ${profile.roomStatus} (rating=${profile.rating.toFixed(1)}/10)`,
+          packet,
+        );
+      }
+    },
+    [buildManualStatusPacket],
+  );
+
+  // Publish selected manual status whenever entering Manual Control mode (or when bridge connects)
+  useEffect(() => {
+    if (source === 'manual' && !isCleaningPausedRef.current) {
+      applyManualStatus(manualStatusRef.current, true);
+    }
+  }, [source, bridgeState, applyManualStatus]);
 
   // 1-hour cleaning countdown timer (ticks down while not in an active 45s cleaning pause)
   useEffect(() => {
@@ -363,27 +409,26 @@ export default function App() {
         trackerRef.current.reset(false);
         tracksRef.current = [];
         pendingTracksRef.current = [];
-        // Keep lastPublishedStatusRef as 'needs cleaning' so the first resumed frame publishes live status immediately
+        // Keep lastPublishedStatusRef as 'needs cleaning' so the resumed status publishes immediately
         lastPublishedStatusRef.current = 'needs cleaning';
         setCleaningTimerRemainingSec(CLEANING_TIMER_SECONDS);
 
-        // Resume paused video elements if active
         if (sourceRef.current === 'webcam') {
           void webcamVideoRef.current?.play().catch(() => {});
-        } else if (sourceRef.current === 'simulation' && uploadedFileUrlRef.current) {
-          void fileVideoRef.current?.play().catch(() => {});
+        } else if (sourceRef.current === 'manual') {
+          applyManualStatus(manualStatusRef.current, true);
         }
 
         appendLogRef.current(
           'transition',
           'info',
-          'Cleaning pause complete (45s) — resumed video source and reset 1-hour cleaning timer.',
+          'Cleaning pause complete (45s) — resumed active source and reset 1-hour cleaning timer.',
         );
       }
     }, 250);
 
     return () => window.clearInterval(interval);
-  }, [isCleaningPaused]);
+  }, [isCleaningPaused, applyManualStatus]);
 
   const handleTriggerCleaning = useCallback(() => {
     if (isCleaningPausedRef.current) return;
@@ -392,9 +437,8 @@ export default function App() {
     cleaningPauseEndsAtRef.current = Date.now() + CLEANING_PAUSE_SECONDS * 1000;
     setCleaningPauseRemainingSec(CLEANING_PAUSE_SECONDS);
 
-    // Pause active HTML video elements immediately and discard any in-flight detection results
+    // Pause active webcam immediately and discard any in-flight detection results
     webcamVideoRef.current?.pause();
-    fileVideoRef.current?.pause();
     sourceEpochRef.current += 1;
     trackerRef.current.reset(false);
     tracksRef.current = [];
@@ -432,7 +476,6 @@ export default function App() {
   useEffect(() => {
     let active = true;
     let rafId = 0;
-    let lastSimFrameAt = 0;
     let lastUiSyncAt = 0;
 
     const streamTimestamps: number[] = [];
@@ -552,35 +595,14 @@ export default function App() {
       const curSource = sourceRef.current;
       const curSettings = settingsRef.current;
 
-      // Case A: Synthetic Simulation Mode (built-in 15 FPS architectural scene + detections)
-      if (curSource === 'simulation' && !uploadedFileUrlRef.current) {
-        if (nowMs - lastSimFrameAt >= 66) {
-          lastSimFrameAt = nowMs;
-          const simCanvas = simCanvasRef.current;
-          if (simCanvas) {
-            const simW = curSettings.inferenceWidth;
-            const simH = Math.round((simW * 9) / 16);
-            if (simCanvas.width !== simW || simCanvas.height !== simH) {
-              simCanvas.width = simW;
-              simCanvas.height = simH;
-            }
-            frameSizeRef.current = { width: simW, height: simH };
-            const ctx = simCanvas.getContext('2d');
-            if (ctx) {
-              const t0 = performance.now();
-              const detections = simRef.current.stepAndRender(ctx, simW, simH, nowMs);
-              const result = trackerRef.current.processFrame(
-                detections,
-                simW,
-                simH,
-                ignoreZonesRef.current,
-                nowMs,
-              );
-              const elapsed = performance.now() - t0;
-              recordFps(streamTimestamps, nowMs);
-              handleTrackerOutput(result, nowMs, elapsed);
-            }
-          }
+      // Case A: Manual Control mode (no simulation — publish periodic MQTT heartbeats for selected status)
+      if (curSource === 'manual') {
+        const heartbeatMs = Math.max(1000, curSettings.mqttHeartbeatIntervalSec * 1000);
+        if (nowMs - lastHeartbeatAtRef.current >= heartbeatMs) {
+          lastHeartbeatAtRef.current = nowMs;
+          const manualPacket = buildManualStatusPacket(manualStatusRef.current);
+          sendTelemetryRef.current(manualPacket, false);
+          setLatestPacket(manualPacket);
         }
         rafId = window.requestAnimationFrame(tick);
         return;
@@ -600,13 +622,6 @@ export default function App() {
         }
       } else if (curSource === 'webcam') {
         const vid = webcamVideoRef.current;
-        if (vid && vid.readyState >= 2 && vid.videoWidth > 0) {
-          mediaEl = vid;
-          natW = vid.videoWidth;
-          natH = vid.videoHeight;
-        }
-      } else if (curSource === 'simulation' && uploadedFileUrlRef.current) {
-        const vid = fileVideoRef.current;
         if (vid && vid.readyState >= 2 && vid.videoWidth > 0) {
           mediaEl = vid;
           natW = vid.videoWidth;
@@ -652,7 +667,7 @@ export default function App() {
       active = false;
       window.cancelAnimationFrame(rafId);
     };
-  }, [bridgeStatus?.cameraFps, buildNeedsCleaningPacket]);
+  }, [bridgeStatus?.cameraFps, buildNeedsCleaningPacket, buildManualStatusPacket]);
 
   // Reflect cleaning pause first, then server-published offline status when IP camera is lost > 10s
   const effectiveRoomStatus: RoomStatus = isCleaningPaused
@@ -759,44 +774,16 @@ export default function App() {
     }
   }, [apiFetch, refreshStatus]);
 
-  const handleUploadVideoFile = useCallback(
-    (file: File) => {
-      setUploadedFileUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return URL.createObjectURL(file);
-      });
-      setUploadedFileName(file.name);
-      resetActiveSourceTracking();
+  const handleSelectManualStatus = useCallback(
+    (option: ManualStatusOption) => {
+      setManualStatus(option);
+      manualStatusRef.current = option;
+      if (sourceRef.current === 'manual' && !isCleaningPausedRef.current) {
+        applyManualStatus(option, true);
+      }
     },
-    [resetActiveSourceTracking],
+    [applyManualStatus],
   );
-
-  const handleClearVideoFile = useCallback(() => {
-    setUploadedFileUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
-    setUploadedFileName(null);
-    resetActiveSourceTracking();
-  }, [resetActiveSourceTracking]);
-
-  const handleSelectSimPreset = useCallback(
-    (preset: SimPreset) => {
-      setSimPreset(preset);
-      simRef.current.loadPreset(preset);
-      resetActiveSourceTracking();
-    },
-    [resetActiveSourceTracking],
-  );
-
-  const handleAddSimPerson = useCallback((behavior: SimBehavior) => {
-    simRef.current.addPerson(behavior);
-  }, []);
-
-  const handleClearSimPeople = useCallback(() => {
-    simRef.current.clearPeople();
-    setSimPreset('empty_room');
-  }, []);
 
   const handleQuickOptimizeFps = useCallback(() => {
     setSettings((prev) => ({
@@ -883,8 +870,6 @@ export default function App() {
                   onOpenCameraSettings={() => setActiveTab('settings')}
                   mjpegImgRef={mjpegImgRef}
                   webcamVideoRef={webcamVideoRef}
-                  fileVideoRef={fileVideoRef}
-                  simCanvasRef={simCanvasRef}
                   overlayCanvasRef={overlayCanvasRef}
                   tracksRef={tracksRef}
                   pendingTracksRef={pendingTracksRef}
@@ -898,14 +883,8 @@ export default function App() {
                   }}
                   webcamError={webcamError}
                   onRetryWebcam={() => void startWebcam(selectedWebcamId || undefined)}
-                  uploadedFileUrl={uploadedFileUrl}
-                  uploadedFileName={uploadedFileName}
-                  onUploadVideoFile={handleUploadVideoFile}
-                  onClearVideoFile={handleClearVideoFile}
-                  simPreset={simPreset}
-                  onSelectSimPreset={handleSelectSimPreset}
-                  onAddSimPerson={handleAddSimPerson}
-                  onClearSimPeople={handleClearSimPeople}
+                  manualStatus={manualStatus}
+                  onSelectManualStatus={handleSelectManualStatus}
                   metrics={metrics}
                   detectorStatus={detectorStatus}
                   onQuickOptimizeFps={handleQuickOptimizeFps}

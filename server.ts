@@ -60,7 +60,7 @@ const mqttBridge = new MqttBridge({
 });
 
 // Active source reported by connected browser dashboard
-let activeBrowserSource: VideoSourceType = parsedInitial ? 'ip_camera' : 'simulation';
+let activeBrowserSource: VideoSourceType = parsedInitial ? 'ip_camera' : 'manual';
 let tabCloseTimer: NodeJS.Timeout | null = null;
 let cameraLostTimer: NodeJS.Timeout | null = null;
 let cameraLostPublished = false;
@@ -298,7 +298,7 @@ async function startServer() {
         }
       } else if (msg.type === 'source:change') {
         const src = msg.source;
-        if (src === 'ip_camera' || src === 'webcam' || src === 'simulation') {
+        if (src === 'ip_camera' || src === 'webcam' || src === 'manual') {
           activeBrowserSource = src;
           if (src === 'ip_camera' && rtspSupervisor.isConfigured() && rtspSupervisor.getState() === 'offline') {
             rtspSupervisor.start();

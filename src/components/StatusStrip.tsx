@@ -242,7 +242,7 @@ export function StatusStrip({
             <span className={`font-semibold ${camMeta.text}`}>{camMeta.label}</span>
             {source !== 'ip_camera' && (
               <span className="text-slate-400">
-                ({source === 'simulation' ? 'Sim active' : 'Webcam active'})
+                ({source === 'manual' ? 'Manual active' : 'Webcam active'})
               </span>
             )}
           </div>

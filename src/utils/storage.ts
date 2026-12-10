@@ -27,7 +27,7 @@ export interface PersistedAppConfig {
 
 export const DEFAULT_PERSISTED_CONFIG: PersistedAppConfig = {
   version: 1,
-  source: 'simulation',
+  source: 'manual',
   settings: { ...DEFAULT_TRACKER_SETTINGS },
   ignoreZones: [],
 };
@@ -78,9 +78,9 @@ export function sanitizeImportedConfig(raw: unknown): PersistedAppConfig {
   const d = DEFAULT_TRACKER_SETTINGS;
 
   const source: VideoSourceType =
-    obj.source === 'ip_camera' || obj.source === 'webcam' || obj.source === 'simulation'
+    obj.source === 'ip_camera' || obj.source === 'webcam' || obj.source === 'manual'
       ? obj.source
-      : 'simulation';
+      : 'manual';
 
   const settings: TrackerSettings = {
     evaluationIntervalSec: sanitizeNumber(s.evaluationIntervalSec, d.evaluationIntervalSec, 0.5, 5.0),

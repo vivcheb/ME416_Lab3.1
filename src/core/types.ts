@@ -3,7 +3,8 @@
  * All tuneable defaults match the 5MP PoE AI Turret Camera build specification.
  */
 
-export type VideoSourceType = 'ip_camera' | 'webcam' | 'simulation';
+export type VideoSourceType = 'ip_camera' | 'webcam' | 'manual';
+export type ManualStatusOption = 'calm' | 'mild' | 'busy' | 'chaotic';
 
 export type RoomStatus =
   | 'calm'
@@ -213,5 +214,5 @@ export interface PerformanceMetrics {
   publishLatencyMs: number | null;
   tfBackend: string;
   modelLoaded: boolean;
-  modelSource: 'local' | 'remote' | 'simulation' | 'none';
+  modelSource: 'local' | 'remote' | 'manual' | 'none';
 }
