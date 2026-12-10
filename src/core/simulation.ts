@@ -1,7 +1,7 @@
 import type { RawDetection } from './types';
 
-export type SimBehavior = 'stationary' | 'walking' | 'pacing' | 'occluded_walk';
-export type SimPreset = 'calm_studio' | 'active_lab' | 'tie_balance' | 'empty_room' | 'occlusion_test';
+export type SimBehavior = 'stationary' | 'walking' | 'pacing';
+export type SimPreset = 'calm_studio' | 'mild' | 'busy' | 'chaotic' | 'empty_room';
 
 export interface SimPerson {
   id: number;
@@ -29,19 +29,16 @@ const PASTEL_SILHOUETTE_PALETTE = [
 
 /**
  * Built-in synthetic room scene & detection generator (Section 7 Simulation Mode).
- * Draws a clean oblique architectural studio view with a foreground desk occluder,
- * doorway, and moving/stationary figures, emitting frame-accurate detections so the
- * full tracking, ROI exclusion, hysteresis, and MQTT bridge pipeline can be verified
- * without a physical camera or people in the room.
+ * Draws a clean oblique architectural studio view with a doorway, window, and
+ * moving/stationary figures, emitting frame-accurate detections so the full tracking,
+ * ROI exclusion, hysteresis, and MQTT bridge pipeline can be verified without a
+ * physical camera or people in the room.
  */
 export class RoomSimulation {
   private people: SimPerson[] = [];
   private nextId = 1;
   private lastTickMs = 0;
   private activePreset: SimPreset = 'calm_studio';
-
-  // Desk occluder region in normalized coordinates (tests 1s occlusion grace period)
-  public readonly deskRect = { x: 0.38, y: 0.56, w: 0.24, h: 0.24 };
 
   constructor(preset: SimPreset = 'calm_studio') {
     this.loadPreset(preset);
@@ -64,31 +61,39 @@ export class RoomSimulation {
     }
 
     if (preset === 'calm_studio') {
-      this.addPerson('stationary', 0.24, 0.72);
-      this.addPerson('stationary', 0.68, 0.68);
-      this.addPerson('walking', 0.52, 0.78);
-      return;
-    }
-
-    if (preset === 'active_lab') {
-      this.addPerson('walking', 0.22, 0.75);
-      this.addPerson('pacing', 0.52, 0.72);
-      this.addPerson('walking', 0.78, 0.66);
-      this.addPerson('stationary', 0.32, 0.62);
-      return;
-    }
-
-    if (preset === 'tie_balance') {
-      this.addPerson('stationary', 0.25, 0.72);
+      // 3 stationary, 1 active -> rating 2.5 (calm: 0-3)
+      this.addPerson('stationary', 0.22, 0.70);
+      this.addPerson('stationary', 0.48, 0.65);
       this.addPerson('stationary', 0.76, 0.70);
-      this.addPerson('walking', 0.38, 0.78);
-      this.addPerson('pacing', 0.60, 0.74);
+      this.addPerson('walking', 0.58, 0.80);
       return;
     }
 
-    if (preset === 'occlusion_test') {
-      this.addPerson('occluded_walk', 0.22, 0.72);
+    if (preset === 'mild') {
+      // 2 stationary, 2 active -> rating 5.0 (mild: >3 and <6)
+      this.addPerson('stationary', 0.24, 0.70);
       this.addPerson('stationary', 0.76, 0.68);
+      this.addPerson('walking', 0.38, 0.80);
+      this.addPerson('pacing', 0.58, 0.74);
+      return;
+    }
+
+    if (preset === 'busy') {
+      // 1 stationary, 3 active -> rating 7.5 (busy: 6-9)
+      this.addPerson('stationary', 0.24, 0.66);
+      this.addPerson('walking', 0.36, 0.78);
+      this.addPerson('pacing', 0.56, 0.72);
+      this.addPerson('walking', 0.78, 0.68);
+      return;
+    }
+
+    if (preset === 'chaotic') {
+      // 0 stationary, 4 active -> rating 10.0 (chaotic: >9)
+      this.addPerson('walking', 0.22, 0.76);
+      this.addPerson('pacing', 0.42, 0.68);
+      this.addPerson('pacing', 0.64, 0.74);
+      this.addPerson('walking', 0.80, 0.64);
+      return;
     }
   }
 
@@ -96,7 +101,7 @@ export class RoomSimulation {
     const id = this.nextId++;
     const x = startX ?? 0.2 + Math.random() * 0.6;
     const y = startY ?? 0.62 + Math.random() * 0.24;
-    const speed = behavior === 'walking' ? 0.16 : behavior === 'occluded_walk' ? 0.19 : 0;
+    const speed = behavior === 'walking' ? 0.16 : 0;
     const dir = Math.random() > 0.5 ? 1 : -1;
 
     this.people.push({
@@ -145,7 +150,7 @@ export class RoomSimulation {
         // Pacing back and forth rapidly around anchor
         p.x = p.anchorX + Math.sin(p.phase * 0.65) * 0.13;
         p.y = p.anchorY + Math.cos(p.phase * 0.4) * 0.025;
-      } else if (p.behavior === 'walking' || p.behavior === 'occluded_walk') {
+      } else if (p.behavior === 'walking') {
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         if (p.x < 0.14) {
@@ -175,38 +180,27 @@ export class RoomSimulation {
     const detections: RawDetection[] = [];
 
     for (const p of sorted) {
-      // Check if person is temporarily behind the foreground desk (simulates <=0.85s occlusion)
-      const behindDesk =
-        p.behavior === 'occluded_walk' &&
-        p.x > this.deskRect.x + 0.04 &&
-        p.x < this.deskRect.x + this.deskRect.w - 0.04;
-
       const boxH = p.heightNorm * height;
       const boxW = boxH * 0.44;
       const cx = p.x * width;
       const feetY = p.y * height;
 
-      this.drawPersonFigure(ctx, cx, feetY, boxW, boxH, p, behindDesk ? 0.28 : 1);
+      this.drawPersonFigure(ctx, cx, feetY, boxW, boxH, p, 1);
 
-      if (!behindDesk) {
-        // Add subtle realistic detector jitter (~1.5px) to verify EMA anti-jitter filter
-        const jitterX = Math.sin(nowMs * 0.017 + p.id * 3.1) * 1.4;
-        const jitterY = Math.cos(nowMs * 0.013 + p.id * 1.9) * 1.2;
-        const jitterH = Math.sin(nowMs * 0.011 + p.id) * 1.8;
+      // Add subtle realistic detector jitter (~1.5px) to verify EMA anti-jitter filter
+      const jitterX = Math.sin(nowMs * 0.017 + p.id * 3.1) * 1.4;
+      const jitterY = Math.cos(nowMs * 0.013 + p.id * 1.9) * 1.2;
+      const jitterH = Math.sin(nowMs * 0.011 + p.id) * 1.8;
 
-        detections.push({
-          x: cx - boxW * 0.5 + jitterX,
-          y: feetY - boxH + jitterY,
-          width: boxW,
-          height: boxH + jitterH,
-          score: 0.82 + Math.sin(nowMs * 0.004 + p.id) * 0.08,
-          class: 'person',
-        });
-      }
+      detections.push({
+        x: cx - boxW * 0.5 + jitterX,
+        y: feetY - boxH + jitterY,
+        width: boxW,
+        height: boxH + jitterH,
+        score: 0.82 + Math.sin(nowMs * 0.004 + p.id) * 0.08,
+        class: 'person',
+      });
     }
-
-    // Draw foreground translucent glass desk on top of occluded walkers
-    this.drawForegroundDesk(ctx, width, height);
 
     return detections;
   }
@@ -270,45 +264,6 @@ export class RoomSimulation {
     ctx.moveTo(0, horizonY);
     ctx.lineTo(w, horizonY);
     ctx.stroke();
-    ctx.restore();
-  }
-
-  private drawForegroundDesk(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-    const dx = this.deskRect.x * w;
-    const dy = this.deskRect.y * h;
-    const dw = this.deskRect.w * w;
-    const dh = this.deskRect.h * h;
-
-    ctx.save();
-    // Soft floor shadow
-    ctx.fillStyle = 'rgba(78, 96, 134, 0.14)';
-    ctx.beginPath();
-    ctx.roundRect(dx + 6, dy + dh - 8, dw - 12, 16, 8);
-    ctx.fill();
-
-    // Frosted pastel desk body (occlusion barrier)
-    const deskGrad = ctx.createLinearGradient(dx, dy, dx, dy + dh);
-    deskGrad.addColorStop(0, 'rgba(255, 255, 255, 0.88)');
-    deskGrad.addColorStop(1, 'rgba(222, 232, 248, 0.85)');
-    ctx.fillStyle = deskGrad;
-    ctx.beginPath();
-    ctx.roundRect(dx, dy + dh * 0.18, dw, dh * 0.82, 10);
-    ctx.fill();
-
-    // Desk top bevel
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
-    ctx.beginPath();
-    ctx.roundRect(dx - 4, dy + dh * 0.1, dw + 8, dh * 0.16, 6);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(148, 163, 194, 0.45)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // Small architectural caption on desk
-    ctx.fillStyle = 'rgba(100, 116, 148, 0.65)';
-    ctx.font = '500 10px "DM Sans", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('Desk Occluder', dx + dw * 0.5, dy + dh * 0.62);
     ctx.restore();
   }
 

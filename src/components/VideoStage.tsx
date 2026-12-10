@@ -82,9 +82,9 @@ interface VideoStageProps {
 
 const SIM_PRESETS: Array<{ id: SimPreset; label: string }> = [
   { id: 'calm_studio', label: 'Calm Studio' },
-  { id: 'active_lab', label: 'Active Lab' },
-  { id: 'tie_balance', label: 'Tie Balance' },
-  { id: 'occlusion_test', label: 'Desk Occlusion' },
+  { id: 'mild', label: 'Mild' },
+  { id: 'busy', label: 'Busy' },
+  { id: 'chaotic', label: 'Chaotic' },
   { id: 'empty_room', label: 'Empty Room' },
 ];
 

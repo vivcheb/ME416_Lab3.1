@@ -1,6 +1,13 @@
 import type { OfflinePacket, RoomStatus, TelemetryPacket } from './types.ts';
 
-const VALID_ROOM_STATUSES = new Set<RoomStatus>(['calm', 'chaotic', 'tie', 'empty', 'offline']);
+const VALID_ROOM_STATUSES = new Set<RoomStatus>([
+  'calm',
+  'mild',
+  'busy',
+  'chaotic',
+  'empty',
+  'offline',
+]);
 const VALID_OFFLINE_REASONS = new Set(['camera_lost', 'shutdown', 'tab_closed']);
 
 export interface ValidationResult {

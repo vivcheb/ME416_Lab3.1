@@ -17,10 +17,12 @@ function describeRating(rating: number, roomStatus: RoomStatus): {
   if (roomStatus === 'offline') {
     return { label: 'Offline', textClass: 'text-slate-600' };
   }
-  if (rating <= 1.5) return { label: 'Calm', textClass: 'text-teal-800' };
-  if (rating < 4.5) return { label: 'Mostly Calm', textClass: 'text-teal-700' };
-  if (rating <= 5.5) return { label: 'Balanced', textClass: 'text-amber-800' };
-  if (rating < 8.5) return { label: 'Active', textClass: 'text-rose-700' };
+  if (roomStatus === 'empty') {
+    return { label: 'Empty', textClass: 'text-indigo-700' };
+  }
+  if (rating <= 3) return { label: 'Calm', textClass: 'text-teal-800' };
+  if (rating < 6) return { label: 'Mild', textClass: 'text-amber-800' };
+  if (rating <= 9) return { label: 'Busy', textClass: 'text-orange-800' };
   return { label: 'Chaotic', textClass: 'text-rose-800' };
 }
 
@@ -112,10 +114,12 @@ export function ActivityScale({
               <div className="-ml-3 flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-white via-[#F4F7FF] to-[#C7D2FE] shadow-[0_6px_14px_-3px_rgba(51,65,85,0.38),inset_0_2px_2px_rgba(255,255,255,0.98)]">
                 <span
                   className={`h-2 w-2 rounded-full ${
-                    clamped <= 4
+                    clamped <= 3
                       ? 'bg-teal-600'
-                      : clamped <= 6
+                      : clamped < 6
                       ? 'bg-amber-500'
+                      : clamped <= 9
+                      ? 'bg-orange-500'
                       : 'bg-rose-600'
                   }`}
                 />
@@ -141,15 +145,20 @@ export function ActivityScale({
           })}
         </div>
 
-        {/* Scale Endpoint Labels + MQTT Topic Info */}
+        {/* Scale Tier Legend + MQTT Topic Info */}
         <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-          <span className="font-medium text-teal-800">0 · Calm</span>
-          <span className="hidden sm:inline text-slate-500">
-            5 · Balanced (Tie) · Published as{' '}
-            <code className="font-mono-tabular text-indigo-700">rating</code> on{' '}
-            <code className="font-mono-tabular text-slate-700">{topic}</code>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            <span className="font-medium text-teal-800">0–3 Calm</span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span className="font-medium text-amber-800">&gt;3–&lt;6 Mild</span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span className="font-medium text-orange-800">6–9 Busy</span>
+            <span aria-hidden="true" className="text-slate-300">·</span>
+            <span className="font-medium text-rose-800">&gt;9 Chaotic</span>
+          </div>
+          <span className="text-slate-500">
+            Published on <code className="font-mono-tabular text-slate-700">{topic}</code>
           </span>
-          <span className="font-medium text-rose-800">10 · Chaotic</span>
         </div>
       </div>
     </div>

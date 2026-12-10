@@ -39,17 +39,6 @@ export function applyEma(previous: number, current: number, alpha: number): numb
 }
 
 /**
- * Computes raw (undebounced) room status from confirmed calm and chaotic occupant counts.
- */
-export function computeRawRoomStatus(calmCount: number, chaoticCount: number): Exclude<RoomStatus, 'offline'> {
-  const total = calmCount + chaoticCount;
-  if (total === 0) return 'empty';
-  if (calmCount > chaoticCount) return 'calm';
-  if (chaoticCount > calmCount) return 'chaotic';
-  return 'tie';
-}
-
-/**
  * Computes the room activity rating on a 0 to 10 scale (0 = calm, 10 = chaotic)
  * by balancing the calm (stationary) count against the chaotic (active) count:
  *   - 0 people (empty)        -> 0
@@ -64,6 +53,24 @@ export function computeRoomRating(calmCount: number, chaoticCount: number): numb
   if (total === 0) return 0;
   const raw = (safeChaotic / total) * 10;
   return Number(Math.min(10, Math.max(0, raw)).toFixed(1));
+}
+
+/**
+ * Computes raw (undebounced) room status from the 0-10 rating scale:
+ *   - 0 people         -> 'empty'
+ *   - 0 to 3           -> 'calm'
+ *   - > 3 and < 6      -> 'mild'
+ *   - 6 to 9           -> 'busy'
+ *   - > 9              -> 'chaotic'
+ */
+export function computeRawRoomStatus(calmCount: number, chaoticCount: number): Exclude<RoomStatus, 'offline'> {
+  const total = Math.max(0, calmCount) + Math.max(0, chaoticCount);
+  if (total === 0) return 'empty';
+  const rating = computeRoomRating(calmCount, chaoticCount);
+  if (rating <= 3) return 'calm';
+  if (rating < 6) return 'mild';
+  if (rating <= 9) return 'busy';
+  return 'chaotic';
 }
 
 export interface TrackerFrameResult {

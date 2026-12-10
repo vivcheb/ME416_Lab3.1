@@ -371,7 +371,7 @@ export default function App() {
         if (prevStatus && prevStatus !== result.roomStatus) {
           appendLogRef.current(
             'transition',
-            result.roomStatus === 'chaotic' ? 'warn' : 'success',
+            result.roomStatus === 'chaotic' || result.roomStatus === 'busy' ? 'warn' : 'success',
             `Room status changed: ${prevStatus} → ${result.roomStatus} (rating=${result.rating.toFixed(1)}/10, total=${result.totalPeople}, calm=${result.calmCount}, chaotic=${result.chaoticCount})`,
             result.packet,
           );

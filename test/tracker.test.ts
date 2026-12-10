@@ -198,11 +198,16 @@ test('Stream stall guard (>1s gap) clears displacement buffers so sudden jump st
   assert.equal(afterStall.tracks[0].state, 'calm');
 });
 
-test('Room status computes empty, calm, chaotic, and tie with 500ms debounce', () => {
+test('Room status computes empty, calm (0-3), mild (>3-<6), busy (6-9), and chaotic (>9) with 500ms debounce', () => {
   assert.equal(computeRawRoomStatus(0, 0), 'empty');
-  assert.equal(computeRawRoomStatus(2, 1), 'calm');
-  assert.equal(computeRawRoomStatus(1, 2), 'chaotic');
-  assert.equal(computeRawRoomStatus(2, 2), 'tie');
+  assert.equal(computeRawRoomStatus(4, 0), 'calm');   // rating 0.0
+  assert.equal(computeRawRoomStatus(7, 3), 'calm');   // rating 3.0 (inclusive)
+  assert.equal(computeRawRoomStatus(2, 1), 'mild');   // rating 3.3 (> 3)
+  assert.equal(computeRawRoomStatus(2, 2), 'mild');   // rating 5.0
+  assert.equal(computeRawRoomStatus(2, 3), 'busy');   // rating 6.0 (inclusive)
+  assert.equal(computeRawRoomStatus(1, 3), 'busy');   // rating 7.5
+  assert.equal(computeRawRoomStatus(1, 9), 'busy');   // rating 9.0 (inclusive)
+  assert.equal(computeRawRoomStatus(0, 3), 'chaotic'); // rating 10.0 (> 9)
 
   const tracker = new RoomTracker({
     evaluationIntervalSec: 1.0,
@@ -211,7 +216,7 @@ test('Room status computes empty, calm, chaotic, and tie with 500ms debounce', (
     stateHoldSec: 0.5,
   });
 
-  // Two people: Person A stationary, Person B walking -> should reach 'tie' after debounce
+  // Two people: Person A stationary, Person B walking -> rating 5.0 -> should reach 'mild' after debounce
   let xB = 380;
   let lastStatus = 'empty';
   for (let i = 0; i <= 30; i++) {
@@ -226,7 +231,7 @@ test('Room status computes empty, calm, chaotic, and tie with 500ms debounce', (
     );
     lastStatus = res.roomStatus;
   }
-  assert.equal(lastStatus, 'tie');
+  assert.equal(lastStatus, 'mild');
 });
 
 test('Packet schema validation accepts valid compact & offline packets and rejects malformed payloads', () => {
@@ -278,16 +283,27 @@ test('Room rating (0-10) accurately balances calm vs chaotic counts and validate
   assert.equal(computeRoomRating(1, 3), 7.5);
   assert.equal(computeRoomRating(0, 5), 10);
 
-  const validWithRating = validateTelemetryPacket({
+  const validMild = validateTelemetryPacket({
     timestamp: '2026-11-18T19:30:00.000Z',
-    room_status: 'tie',
+    room_status: 'mild',
     rating: 5,
     total_people: 2,
     calm_count: 1,
     chaotic_count: 1,
     frame: { width: 640, height: 360 },
   });
-  assert.equal(validWithRating.valid, true);
+  assert.equal(validMild.valid, true);
+
+  const validBusy = validateTelemetryPacket({
+    timestamp: '2026-11-18T19:30:00.000Z',
+    room_status: 'busy',
+    rating: 7.5,
+    total_people: 4,
+    calm_count: 1,
+    chaotic_count: 3,
+    frame: { width: 640, height: 360 },
+  });
+  assert.equal(validBusy.valid, true);
 
   const invalidRating = validateTelemetryPacket({
     timestamp: '2026-11-18T19:30:00.000Z',
