@@ -5,7 +5,14 @@
 
 export type VideoSourceType = 'ip_camera' | 'webcam' | 'simulation';
 
-export type RoomStatus = 'calm' | 'mild' | 'busy' | 'chaotic' | 'empty' | 'offline';
+export type RoomStatus =
+  | 'calm'
+  | 'mild'
+  | 'busy'
+  | 'chaotic'
+  | 'empty'
+  | 'offline'
+  | 'needs cleaning';
 export type PersonState = 'calm' | 'chaotic';
 
 export type CameraConnectionState = 'streaming' | 'reconnecting' | 'offline';

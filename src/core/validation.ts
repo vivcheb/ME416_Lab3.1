@@ -7,6 +7,7 @@ const VALID_ROOM_STATUSES = new Set<RoomStatus>([
   'chaotic',
   'empty',
   'offline',
+  'needs cleaning',
 ]);
 const VALID_OFFLINE_REASONS = new Set(['camera_lost', 'shutdown', 'tab_closed']);
 

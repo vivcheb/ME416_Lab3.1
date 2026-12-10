@@ -21,6 +21,7 @@ interface StatusStripProps {
   brokerState: BrokerConnectionState;
   source: VideoSourceType;
   brokerHostLabel: string;
+  cleaningPauseRemainingSec?: number;
 }
 
 const ROOM_STATUS_THEMES: Record<
@@ -89,6 +90,15 @@ const ROOM_STATUS_THEMES: Record<
     accentText: 'text-slate-600',
     border: 'border-slate-300/80',
   },
+  'needs cleaning': {
+    label: 'Needs Cleaning',
+    glyph: '✦',
+    subtitle: 'Video source paused for 45 seconds — normal tracking resumes automatically',
+    surface: 'from-[#E0F4FF]/92 via-[#EEF9FF]/86 to-[#CFEBFB]/82',
+    text: 'text-sky-950',
+    accentText: 'text-sky-700',
+    border: 'border-sky-300/80',
+  },
 };
 
 function connectionColor(state: string): { dot: string; text: string; label: string } {
@@ -127,13 +137,17 @@ export function StatusStrip({
   brokerState,
   source,
   brokerHostLabel,
+  cleaningPauseRemainingSec = 0,
 }: StatusStripProps) {
   const theme = ROOM_STATUS_THEMES[roomStatus];
   const camMeta = connectionColor(cameraState);
   const bridgeMeta = connectionColor(bridgeState);
   const brokerMeta = connectionColor(brokerState);
 
-  const isDebouncing = rawRoomStatus !== roomStatus && roomStatus !== 'offline';
+  const isDebouncing =
+    rawRoomStatus !== roomStatus &&
+    roomStatus !== 'offline' &&
+    roomStatus !== 'needs cleaning';
 
   return (
     <section aria-label="Room activity overview" className="space-y-4">
@@ -164,6 +178,11 @@ export function StatusStrip({
             {roomStatus === 'offline' && offlineReason && (
               <span className="font-mono-tabular text-xs font-medium text-slate-700">
                 reason: {offlineReason}
+              </span>
+            )}
+            {roomStatus === 'needs cleaning' && cleaningPauseRemainingSec > 0 && (
+              <span className="font-mono-tabular text-xs font-semibold text-sky-800">
+                Resuming in {cleaningPauseRemainingSec}s
               </span>
             )}
           </div>

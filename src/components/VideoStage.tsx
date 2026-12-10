@@ -9,6 +9,7 @@ import {
   PenTool,
   Plus,
   RefreshCw,
+  Sparkles,
   Trash2,
   Undo2,
   X,
@@ -78,6 +79,18 @@ interface VideoStageProps {
   mjpegError: boolean;
   onMjpegLoad: () => void;
   onMjpegError: () => void;
+
+  // Cleaning button (1-hour timer + 45-second video pause)
+  cleaningTimerRemainingSec: number;
+  cleaningPauseRemainingSec: number;
+  onTriggerCleaning: () => void;
+}
+
+function formatCleaningTimer(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 const SIM_PRESETS: Array<{ id: SimPreset; label: string }> = [
@@ -129,6 +142,9 @@ export function VideoStage({
   mjpegError,
   onMjpegLoad,
   onMjpegError,
+  cleaningTimerRemainingSec,
+  cleaningPauseRemainingSec,
+  onTriggerCleaning,
 }: VideoStageProps) {
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
   const videoUploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -563,18 +579,23 @@ export function VideoStage({
     setIsDrawingRoi(false);
   };
 
+  const isCleaningPaused = cleaningPauseRemainingSec > 0;
+  const isCleaningDue = !isCleaningPaused && cleaningTimerRemainingSec === 0;
   const showIpCameraUnavailable =
-    source === 'ip_camera' && (!cameraConfigured || cameraState === 'offline' || mjpegError);
+    !isCleaningPaused &&
+    source === 'ip_camera' &&
+    (!cameraConfigured || cameraState === 'offline' || mjpegError);
 
   const activeResolution = frameSizeRef.current || { width: 640, height: 360 };
-  const effectiveStreamBadgeState =
-    source === 'ip_camera'
-      ? cameraState
-      : source === 'webcam'
-      ? webcamError
-        ? 'offline'
-        : 'streaming'
-      : 'streaming';
+  const effectiveStreamBadgeState = isCleaningPaused
+    ? 'paused'
+    : source === 'ip_camera'
+    ? cameraState
+    : source === 'webcam'
+    ? webcamError
+      ? 'offline'
+      : 'streaming'
+    : 'streaming';
 
   const lowFpsWarning =
     source !== 'simulation' &&
@@ -659,8 +680,43 @@ export function VideoStage({
           )}
         </div>
 
-        {/* Camera Flip & ROI Drawing Controls */}
+        {/* Cleaning Button (1-hour timer), Camera Flip & ROI Drawing Controls */}
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={isCleaningPaused}
+            onClick={onTriggerCleaning}
+            title={
+              isCleaningPaused
+                ? `Video paused for cleaning (${cleaningPauseRemainingSec}s remaining)`
+                : 'Pause video source for 45 seconds and publish room_status: "needs cleaning" (1-hour cleaning timer)'
+            }
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
+              isCleaningPaused
+                ? 'bg-sky-600 text-white shadow-sm cursor-not-allowed'
+                : isCleaningDue
+                ? 'pastel-3d-btn cursor-pointer ring-2 ring-sky-400/70'
+                : 'glass-btn text-sky-900 cursor-pointer hover:border-sky-300'
+            }`}
+          >
+            <Sparkles
+              className={`h-3.5 w-3.5 ${
+                isCleaningPaused || isCleaningDue ? 'text-white' : 'text-sky-600'
+              }`}
+              aria-hidden="true"
+            />
+            <span>Cleaning</span>
+            <span
+              className={`font-mono-tabular ${
+                isCleaningPaused || isCleaningDue ? 'text-white/95' : 'text-sky-700'
+              }`}
+            >
+              {isCleaningPaused
+                ? `${cleaningPauseRemainingSec}s`
+                : formatCleaningTimer(cleaningTimerRemainingSec)}
+            </span>
+          </button>
+
           <button
             type="button"
             onClick={onToggleMirror}
@@ -888,7 +944,9 @@ export function VideoStage({
         <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2.5 rounded-xl bg-slate-950/72 px-3 py-1.5 text-xs text-white backdrop-blur-md border border-white/15">
           <span
             className={`h-2 w-2 rounded-full ${
-              effectiveStreamBadgeState === 'streaming'
+              effectiveStreamBadgeState === 'paused'
+                ? 'bg-sky-400'
+                : effectiveStreamBadgeState === 'streaming'
                 ? 'bg-teal-400'
                 : effectiveStreamBadgeState === 'reconnecting'
                 ? 'bg-amber-400'
@@ -896,7 +954,9 @@ export function VideoStage({
             }`}
             aria-hidden="true"
           />
-          <span className="font-medium capitalize">{effectiveStreamBadgeState}</span>
+          <span className="font-medium capitalize">
+            {effectiveStreamBadgeState === 'paused' ? 'Cleaning Pause' : effectiveStreamBadgeState}
+          </span>
           <span className="text-white/40" aria-hidden="true">
             ·
           </span>
@@ -907,9 +967,43 @@ export function VideoStage({
             ·
           </span>
           <span className="font-mono-tabular text-white/90">
-            {metrics.streamFps.toFixed(1)} FPS
+            {isCleaningPaused ? '0.0 FPS' : `${metrics.streamFps.toFixed(1)} FPS`}
           </span>
         </div>
+
+        {/* Cleaning Mode 45-Second Video Pause Overlay */}
+        {isCleaningPaused && (
+          <div className="absolute inset-0 flex items-center justify-center bg-slate-950/64 p-6 backdrop-blur-md">
+            <div className="w-full max-w-md rounded-2xl bg-white/92 p-6 text-center shadow-xl border border-white space-y-3">
+              <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-sky-100 text-sky-700">
+                <Sparkles className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="text-base font-semibold text-slate-900">
+                  Cleaning Mode · Video Paused
+                </h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Published{' '}
+                  <code className="font-mono-tabular font-semibold text-sky-800">
+                    room_status: &quot;needs cleaning&quot;
+                  </code>{' '}
+                  over MQTT. Video detection will resume automatically.
+                </p>
+              </div>
+              <div className="pt-1 space-y-1.5">
+                <p className="font-mono-tabular text-2xl font-bold text-sky-800">
+                  {cleaningPauseRemainingSec}s
+                </p>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-sky-100">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-sky-500 to-indigo-500 transition-all duration-300"
+                    style={{ width: `${Math.min(100, (cleaningPauseRemainingSec / 45) * 100)}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Model Loading Overlay for real video modes */}
         {(source === 'webcam' || source === 'ip_camera' || (source === 'simulation' && uploadedFileUrl)) &&

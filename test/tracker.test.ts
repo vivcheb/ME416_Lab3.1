@@ -254,6 +254,18 @@ test('Packet schema validation accepts valid compact & offline packets and rejec
   });
   assert.equal(validOffline.valid, true);
 
+  const validCleaning = validateTelemetryPacket({
+    timestamp: '2026-11-18T19:35:00.000Z',
+    room_status: 'needs cleaning',
+    rating: 0,
+    total_people: 0,
+    calm_count: 0,
+    chaotic_count: 0,
+    frame: { width: 640, height: 360 },
+  });
+  assert.equal(validCleaning.valid, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(validCleaning.packet), 'utf8') < 256);
+
   const invalidSum = validateTelemetryPacket({
     timestamp: '2026-11-18T19:30:00.000Z',
     room_status: 'calm',

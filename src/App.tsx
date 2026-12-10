@@ -28,6 +28,9 @@ import {
   type PersistedMqttPrefs,
 } from './utils/storage';
 
+const CLEANING_TIMER_SECONDS = 3600; // 1 hour
+const CLEANING_PAUSE_SECONDS = 45;   // 45 seconds video pause
+
 export default function App() {
   const initialStored = useMemo(() => loadPersistedConfig(), []);
 
@@ -64,6 +67,13 @@ export default function App() {
     modelLoaded: false,
     modelSource: 'none',
   });
+
+  // Cleaning button: 1-hour cycle timer + 45-second video pause
+  const [cleaningTimerRemainingSec, setCleaningTimerRemainingSec] = useState<number>(
+    CLEANING_TIMER_SECONDS,
+  );
+  const [cleaningPauseRemainingSec, setCleaningPauseRemainingSec] = useState<number>(0);
+  const isCleaningPaused = cleaningPauseRemainingSec > 0;
 
   // Bridge WebSocket & server status
   const {
@@ -121,6 +131,8 @@ export default function App() {
   const lastPublishedRatingRef = useRef<number | null>(null);
   const autoSelectedCameraRef = useRef(false);
   const sourceEpochRef = useRef(0);
+  const isCleaningPausedRef = useRef(false);
+  const cleaningPauseEndsAtRef = useRef<number | null>(null);
 
   // Sync refs
   useEffect(() => {
@@ -245,7 +257,9 @@ export default function App() {
         webcamStreamRef.current = stream;
         if (webcamVideoRef.current) {
           webcamVideoRef.current.srcObject = stream;
-          await webcamVideoRef.current.play().catch(() => {});
+          if (!isCleaningPausedRef.current) {
+            await webcamVideoRef.current.play().catch(() => {});
+          }
         }
 
         // Re-enumerate devices AFTER permission is granted so camera labels are populated
@@ -305,6 +319,112 @@ export default function App() {
       }
     };
   }, [uploadedFileUrl]);
+
+  // Helper to build the compact 'needs cleaning' MQTT telemetry packet
+  const buildNeedsCleaningPacket = useCallback((): TelemetryPacket => {
+    const dims = frameSizeRef.current || { width: 640, height: 360 };
+    return {
+      timestamp: new Date().toISOString(),
+      room_status: 'needs cleaning',
+      rating: 0,
+      total_people: 0,
+      calm_count: 0,
+      chaotic_count: 0,
+      frame: {
+        width: Math.max(1, Math.round(dims.width)),
+        height: Math.max(1, Math.round(dims.height)),
+      },
+    };
+  }, []);
+
+  // 1-hour cleaning countdown timer (ticks down while not in an active 45s cleaning pause)
+  useEffect(() => {
+    if (isCleaningPaused) return;
+    const interval = window.setInterval(() => {
+      setCleaningTimerRemainingSec((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [isCleaningPaused]);
+
+  // 45-second cleaning video pause countdown + automatic resume & 1-hour timer reset
+  useEffect(() => {
+    if (!isCleaningPaused) return;
+
+    const interval = window.setInterval(() => {
+      const endsAt = cleaningPauseEndsAtRef.current;
+      if (!endsAt) return;
+      const remaining = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+      setCleaningPauseRemainingSec(remaining);
+
+      if (remaining <= 0) {
+        cleaningPauseEndsAtRef.current = null;
+        isCleaningPausedRef.current = false;
+        sourceEpochRef.current += 1;
+        trackerRef.current.reset(false);
+        tracksRef.current = [];
+        pendingTracksRef.current = [];
+        // Keep lastPublishedStatusRef as 'needs cleaning' so the first resumed frame publishes live status immediately
+        lastPublishedStatusRef.current = 'needs cleaning';
+        setCleaningTimerRemainingSec(CLEANING_TIMER_SECONDS);
+
+        // Resume paused video elements if active
+        if (sourceRef.current === 'webcam') {
+          void webcamVideoRef.current?.play().catch(() => {});
+        } else if (sourceRef.current === 'simulation' && uploadedFileUrlRef.current) {
+          void fileVideoRef.current?.play().catch(() => {});
+        }
+
+        appendLogRef.current(
+          'transition',
+          'info',
+          'Cleaning pause complete (45s) — resumed video source and reset 1-hour cleaning timer.',
+        );
+      }
+    }, 250);
+
+    return () => window.clearInterval(interval);
+  }, [isCleaningPaused]);
+
+  const handleTriggerCleaning = useCallback(() => {
+    if (isCleaningPausedRef.current) return;
+
+    isCleaningPausedRef.current = true;
+    cleaningPauseEndsAtRef.current = Date.now() + CLEANING_PAUSE_SECONDS * 1000;
+    setCleaningPauseRemainingSec(CLEANING_PAUSE_SECONDS);
+
+    // Pause active HTML video elements immediately and discard any in-flight detection results
+    webcamVideoRef.current?.pause();
+    fileVideoRef.current?.pause();
+    sourceEpochRef.current += 1;
+    trackerRef.current.reset(false);
+    tracksRef.current = [];
+    pendingTracksRef.current = [];
+
+    const packet = buildNeedsCleaningPacket();
+    lastPublishedStatusRef.current = 'needs cleaning';
+    lastPublishedRatingRef.current = 0;
+    lastHeartbeatAtRef.current = performance.now();
+
+    sendTelemetryRef.current(packet, true);
+    setRoomStatus('needs cleaning');
+    setRawRoomStatus('needs cleaning');
+    setCounts({ total: 0, calm: 0, chaotic: 0 });
+    setRating(0);
+    setLatestPacket(packet);
+    setMetrics((prev) => ({
+      ...prev,
+      streamFps: 0,
+      detectionFps: 0,
+      inferenceMs: 0,
+    }));
+
+    appendLogRef.current(
+      'transition',
+      'warn',
+      `Cleaning started — video source paused for ${CLEANING_PAUSE_SECONDS}s and published room_status: "needs cleaning".`,
+      packet,
+    );
+  }, [buildNeedsCleaningPacket]);
 
   // ============================================================================
   // Main Real-Time Detection, Tracking & MQTT Telemetry Publishing Loop
@@ -416,6 +536,19 @@ export default function App() {
     const tick = (nowMs: number) => {
       if (!active) return;
 
+      // While cleaning pause is active (45s), freeze video processing and maintain 'needs cleaning' heartbeats
+      if (isCleaningPausedRef.current) {
+        const heartbeatMs = Math.max(1000, settingsRef.current.mqttHeartbeatIntervalSec * 1000);
+        if (nowMs - lastHeartbeatAtRef.current >= heartbeatMs) {
+          lastHeartbeatAtRef.current = nowMs;
+          const cleaningPacket = buildNeedsCleaningPacket();
+          sendTelemetryRef.current(cleaningPacket, false);
+          setLatestPacket(cleaningPacket);
+        }
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
+
       const curSource = sourceRef.current;
       const curSettings = settingsRef.current;
 
@@ -519,15 +652,16 @@ export default function App() {
       active = false;
       window.cancelAnimationFrame(rafId);
     };
-  }, [bridgeStatus?.cameraFps]);
+  }, [bridgeStatus?.cameraFps, buildNeedsCleaningPacket]);
 
-  // Reflect server-published offline status when IP camera is lost > 10s
-  const effectiveRoomStatus: RoomStatus =
-    source === 'ip_camera' &&
-    bridgeStatus?.lastPublishedStatus === 'offline' &&
-    bridgeStatus.cameraState !== 'streaming'
-      ? 'offline'
-      : roomStatus;
+  // Reflect cleaning pause first, then server-published offline status when IP camera is lost > 10s
+  const effectiveRoomStatus: RoomStatus = isCleaningPaused
+    ? 'needs cleaning'
+    : source === 'ip_camera' &&
+      bridgeStatus?.lastPublishedStatus === 'offline' &&
+      bridgeStatus.cameraState !== 'streaming'
+    ? 'offline'
+    : roomStatus;
 
   const handleSettingsChange = useCallback((partial: Partial<TrackerSettings>) => {
     setSettings((prev) => ({ ...prev, ...partial }));
@@ -588,13 +722,15 @@ export default function App() {
     trackerRef.current.reset(false);
     tracksRef.current = [];
     pendingTracksRef.current = [];
-    lastPublishedStatusRef.current = null;
-    lastPublishedRatingRef.current = null;
+    if (!isCleaningPausedRef.current) {
+      lastPublishedStatusRef.current = null;
+      lastPublishedRatingRef.current = null;
+      setRoomStatus('empty');
+      setRawRoomStatus('empty');
+      setLatestPacket(null);
+    }
     setCounts({ total: 0, calm: 0, chaotic: 0 });
     setRating(0);
-    setRoomStatus('empty');
-    setRawRoomStatus('empty');
-    setLatestPacket(null);
     setMetrics((prev) => ({
       ...prev,
       streamFps: 0,
@@ -694,16 +830,33 @@ export default function App() {
           roomStatus={effectiveRoomStatus}
           rawRoomStatus={rawRoomStatus}
           offlineReason={effectiveRoomStatus === 'offline' ? 'camera_lost' : null}
-          totalPeople={effectiveRoomStatus === 'offline' ? 0 : counts.total}
-          calmCount={effectiveRoomStatus === 'offline' ? 0 : counts.calm}
-          chaoticCount={effectiveRoomStatus === 'offline' ? 0 : counts.chaotic}
-          rating={effectiveRoomStatus === 'offline' ? 0 : rating}
+          totalPeople={
+            effectiveRoomStatus === 'offline' || effectiveRoomStatus === 'needs cleaning'
+              ? 0
+              : counts.total
+          }
+          calmCount={
+            effectiveRoomStatus === 'offline' || effectiveRoomStatus === 'needs cleaning'
+              ? 0
+              : counts.calm
+          }
+          chaoticCount={
+            effectiveRoomStatus === 'offline' || effectiveRoomStatus === 'needs cleaning'
+              ? 0
+              : counts.chaotic
+          }
+          rating={
+            effectiveRoomStatus === 'offline' || effectiveRoomStatus === 'needs cleaning'
+              ? 0
+              : rating
+          }
           mqttTopic={bridgeStatus?.mqttConfig.topic || 'room/activity/status'}
           cameraState={bridgeStatus?.cameraState ?? 'offline'}
           bridgeState={bridgeState}
           brokerState={bridgeStatus?.brokerState ?? 'disconnected'}
           source={source}
           brokerHostLabel={brokerHostLabel}
+          cleaningPauseRemainingSec={cleaningPauseRemainingSec}
         />
 
         {activeTab === 'monitor' && (
@@ -759,6 +912,9 @@ export default function App() {
                   mjpegError={mjpegError}
                   onMjpegLoad={() => setMjpegError(false)}
                   onMjpegError={() => setMjpegError(true)}
+                  cleaningTimerRemainingSec={cleaningTimerRemainingSec}
+                  cleaningPauseRemainingSec={cleaningPauseRemainingSec}
+                  onTriggerCleaning={handleTriggerCleaning}
                 />
               </div>
 

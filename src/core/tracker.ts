@@ -55,6 +55,8 @@ export function computeRoomRating(calmCount: number, chaoticCount: number): numb
   return Number(Math.min(10, Math.max(0, raw)).toFixed(1));
 }
 
+export type TrackedRoomStatus = Exclude<RoomStatus, 'offline' | 'needs cleaning'>;
+
 /**
  * Computes raw (undebounced) room status from the 0-10 rating scale:
  *   - 0 people         -> 'empty'
@@ -63,7 +65,7 @@ export function computeRoomRating(calmCount: number, chaoticCount: number): numb
  *   - 6 to 9           -> 'busy'
  *   - > 9              -> 'chaotic'
  */
-export function computeRawRoomStatus(calmCount: number, chaoticCount: number): Exclude<RoomStatus, 'offline'> {
+export function computeRawRoomStatus(calmCount: number, chaoticCount: number): TrackedRoomStatus {
   const total = Math.max(0, calmCount) + Math.max(0, chaoticCount);
   if (total === 0) return 'empty';
   const rating = computeRoomRating(calmCount, chaoticCount);
@@ -82,8 +84,8 @@ export interface TrackerFrameResult {
   calmCount: number;
   chaoticCount: number;
   rating: number;                  // 0 (calm) to 10 (chaotic)
-  rawRoomStatus: Exclude<RoomStatus, 'offline'>;
-  roomStatus: Exclude<RoomStatus, 'offline'>;
+  rawRoomStatus: TrackedRoomStatus;
+  roomStatus: TrackedRoomStatus;
   roomStatusChanged: boolean;
   stallDetected: boolean;
   packet: TelemetryPacket;
@@ -97,8 +99,8 @@ export class RoomTracker {
   private lastFrameTimestamp: number | null = null;
 
   // Room-level debounced state
-  private currentRoomStatus: Exclude<RoomStatus, 'offline'> = 'empty';
-  private pendingRoomStatus: Exclude<RoomStatus, 'offline'> | null = null;
+  private currentRoomStatus: TrackedRoomStatus = 'empty';
+  private pendingRoomStatus: TrackedRoomStatus | null = null;
   private pendingRoomStatusSince = 0;
 
   constructor(initialSettings?: Partial<TrackerSettings>) {
@@ -113,7 +115,7 @@ export class RoomTracker {
     return { ...this.settings };
   }
 
-  public getCurrentRoomStatus(): Exclude<RoomStatus, 'offline'> {
+  public getCurrentRoomStatus(): TrackedRoomStatus {
     return this.currentRoomStatus;
   }
 

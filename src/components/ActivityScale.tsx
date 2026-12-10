@@ -14,6 +14,9 @@ function describeRating(rating: number, roomStatus: RoomStatus): {
   label: string;
   textClass: string;
 } {
+  if (roomStatus === 'needs cleaning') {
+    return { label: 'Needs Cleaning', textClass: 'text-sky-800' };
+  }
   if (roomStatus === 'offline') {
     return { label: 'Offline', textClass: 'text-slate-600' };
   }
@@ -38,7 +41,9 @@ export function ActivityScale({
   topic,
 }: ActivityScaleProps) {
   const isOffline = roomStatus === 'offline';
-  const clamped = isOffline ? 0 : Math.min(10, Math.max(0, rating));
+  const isCleaning = roomStatus === 'needs cleaning';
+  const isInactive = isOffline || isCleaning;
+  const clamped = isInactive ? 0 : Math.min(10, Math.max(0, rating));
   const percent = (clamped / 10) * 100;
   const meta = describeRating(clamped, roomStatus);
   const total = calmCount + chaoticCount;
@@ -60,7 +65,9 @@ export function ActivityScale({
             ·
           </span>
           <span className="text-xs text-slate-500 hidden sm:inline">
-            {isOffline
+            {isCleaning
+              ? 'Video paused for cleaning'
+              : isOffline
               ? 'Camera offline'
               : total === 0
               ? 'No occupants detected'
@@ -70,7 +77,7 @@ export function ActivityScale({
 
         <div className="flex items-baseline gap-2">
           <span className="font-mono-tabular text-2xl font-bold tracking-tight text-slate-900">
-            {isOffline ? '—' : clamped.toFixed(1)}
+            {isInactive ? '—' : clamped.toFixed(1)}
           </span>
           <span className="font-mono-tabular text-xs font-medium text-slate-500">/ 10</span>
         </div>
@@ -82,7 +89,7 @@ export function ActivityScale({
           {/* Frosted Glass Spectrum Track (0 Mint-Teal -> 5 Pastel Amber -> 10 Coral-Rose) */}
           <div
             className={`relative h-3.5 w-full overflow-hidden rounded-full border border-white/90 shadow-[inset_0_2px_4px_rgba(51,65,85,0.14),0_2px_6px_rgba(72,90,136,0.1)] ${
-              isOffline ? 'opacity-45 grayscale' : ''
+              isInactive ? 'opacity-45 grayscale' : ''
             }`}
             style={{
               background:
@@ -97,7 +104,7 @@ export function ActivityScale({
           </div>
 
           {/* Sculpted 3D Pearlescent Glass Indicator Thumb */}
-          {!isOffline && (
+          {!isInactive && (
             <div
               role="meter"
               aria-label="Room activity rating"
@@ -131,7 +138,7 @@ export function ActivityScale({
         {/* Numbered 0..10 Scale Ticks */}
         <div className="mt-2 flex items-center justify-between px-0.5">
           {TICKS.map((tick) => {
-            const isNearest = !isOffline && Math.round(clamped) === tick;
+            const isNearest = !isInactive && Math.round(clamped) === tick;
             return (
               <span
                 key={tick}
