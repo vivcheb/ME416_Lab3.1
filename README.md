@@ -106,19 +106,17 @@ ffmpeg -re -stream_loop -1 -i sample-room.mp4 -c:v libx264 -preset ultrafast -f 
 
 ### Packet Schema (Published to `TOPIC`, default `room/activity/status`, QoS 0, `retain: true`)
 
-Coordinates `x` and `y` are integers in processed stream pixels (un-mirrored, origin top-left). Multiply by `main_width / frame.width` if converting to 5 MP coordinates.
+Compact room summary payload (~160–180 bytes, `occupants` array omitted):
 
 ```json
 {
   "timestamp": "2026-11-18T19:30:00.000Z",
   "room_status": "calm",
+  "rating": 2.5,
   "total_people": 4,
   "calm_count": 3,
   "chaotic_count": 1,
-  "frame": { "width": 640, "height": 360 },
-  "occupants": [
-    { "id": 1, "x": 320, "y": 240, "norm_disp": 0.03, "state": "calm" }
-  ]
+  "frame": { "width": 640, "height": 360 }
 }
 ```
 

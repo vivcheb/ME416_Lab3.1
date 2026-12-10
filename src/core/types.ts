@@ -123,14 +123,6 @@ export const DEFAULT_TRACKER_SETTINGS: TrackerSettings = {
   debugOverlay: false,
 };
 
-export interface OccupantTelemetry {
-  id: number;
-  x: number;         // Integer pixels in processed stream frame (un-mirrored)
-  y: number;         // Integer pixels in processed stream frame (un-mirrored)
-  norm_disp: number; // Rounded normalized displacement
-  state: PersonState;
-}
-
 export interface TelemetryPacket {
   timestamp: string;
   room_status: RoomStatus;
@@ -139,7 +131,6 @@ export interface TelemetryPacket {
   calm_count: number;
   chaotic_count: number;
   frame: { width: number; height: number };
-  occupants: OccupantTelemetry[];
   reason?: 'camera_lost' | 'shutdown' | 'tab_closed';
 }
 

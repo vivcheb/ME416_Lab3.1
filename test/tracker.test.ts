@@ -229,20 +229,19 @@ test('Room status computes empty, calm, chaotic, and tie with 500ms debounce', (
   assert.equal(lastStatus, 'tie');
 });
 
-test('Packet schema validation accepts valid full & offline packets and rejects malformed payloads', () => {
+test('Packet schema validation accepts valid compact & offline packets and rejects malformed payloads', () => {
   const validFull = validateTelemetryPacket({
     timestamp: '2026-11-18T19:30:00.000Z',
     room_status: 'calm',
+    rating: 0,
     total_people: 2,
     calm_count: 2,
     chaotic_count: 0,
     frame: { width: 640, height: 360 },
-    occupants: [
-      { id: 1, x: 320, y: 240, norm_disp: 0.03, state: 'calm' },
-      { id: 2, x: 180, y: 210, norm_disp: 0.02, state: 'calm' },
-    ],
   });
   assert.equal(validFull.valid, true);
+  assert.equal('occupants' in (validFull.packet as object), false);
+  assert.ok(Buffer.byteLength(JSON.stringify(validFull.packet), 'utf8') < 256);
 
   const validOffline = validateTelemetryPacket({
     room_status: 'offline',
@@ -257,20 +256,18 @@ test('Packet schema validation accepts valid full & offline packets and rejects 
     calm_count: 1,
     chaotic_count: 1,
     frame: { width: 640, height: 360 },
-    occupants: [],
   });
   assert.equal(invalidSum.valid, false);
 
-  const invalidFloatCoord = validateTelemetryPacket({
+  const invalidFrame = validateTelemetryPacket({
     timestamp: '2026-11-18T19:30:00.000Z',
     room_status: 'calm',
     total_people: 1,
     calm_count: 1,
     chaotic_count: 0,
-    frame: { width: 640, height: 360 },
-    occupants: [{ id: 1, x: 320.5, y: 240, norm_disp: 0.03, state: 'calm' }],
+    frame: { width: 640.5, height: 360 },
   });
-  assert.equal(invalidFloatCoord.valid, false);
+  assert.equal(invalidFrame.valid, false);
 });
 
 test('Room rating (0-10) accurately balances calm vs chaotic counts and validates bounds', () => {
@@ -289,7 +286,6 @@ test('Room rating (0-10) accurately balances calm vs chaotic counts and validate
     calm_count: 1,
     chaotic_count: 1,
     frame: { width: 640, height: 360 },
-    occupants: [],
   });
   assert.equal(validWithRating.valid, true);
 
@@ -301,7 +297,6 @@ test('Room rating (0-10) accurately balances calm vs chaotic counts and validate
     calm_count: 0,
     chaotic_count: 1,
     frame: { width: 640, height: 360 },
-    occupants: [],
   });
   assert.equal(invalidRating.valid, false);
 });

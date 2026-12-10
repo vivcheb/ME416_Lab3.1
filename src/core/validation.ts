@@ -1,7 +1,6 @@
 import type { OfflinePacket, RoomStatus, TelemetryPacket } from './types.ts';
 
 const VALID_ROOM_STATUSES = new Set<RoomStatus>(['calm', 'chaotic', 'tie', 'empty', 'offline']);
-const VALID_PERSON_STATES = new Set(['calm', 'chaotic']);
 const VALID_OFFLINE_REASONS = new Set(['camera_lost', 'shutdown', 'tab_closed']);
 
 export interface ValidationResult {
@@ -26,7 +25,7 @@ export function validateTelemetryPacket(input: unknown): ValidationResult {
     return { valid: false, error: 'Invalid or missing room_status' };
   }
 
-  // Offline packet may omit counts, frame, and occupants
+  // Offline packet may omit counts and frame
   if (roomStatus === 'offline') {
     if (obj.reason !== undefined) {
       if (typeof obj.reason !== 'string' || !VALID_OFFLINE_REASONS.has(obj.reason)) {
@@ -110,41 +109,6 @@ export function validateTelemetryPacket(input: unknown): ValidationResult {
     return { valid: false, error: 'frame.width and frame.height must be positive integers' };
   }
 
-  if (!Array.isArray(obj.occupants)) {
-    return { valid: false, error: 'occupants must be an array' };
-  }
-
-  const occupants: TelemetryPacket['occupants'] = [];
-  for (let i = 0; i < obj.occupants.length; i++) {
-    const occ = obj.occupants[i] as Record<string, unknown>;
-    if (!occ || typeof occ !== 'object' || Array.isArray(occ)) {
-      return { valid: false, error: `occupants[${i}] must be an object` };
-    }
-    if (typeof occ.id !== 'number' || !Number.isInteger(occ.id) || occ.id < 1) {
-      return { valid: false, error: `occupants[${i}].id must be a positive integer` };
-    }
-    if (typeof occ.x !== 'number' || !Number.isInteger(occ.x)) {
-      return { valid: false, error: `occupants[${i}].x must be an integer pixel coordinate` };
-    }
-    if (typeof occ.y !== 'number' || !Number.isInteger(occ.y)) {
-      return { valid: false, error: `occupants[${i}].y must be an integer pixel coordinate` };
-    }
-    if (typeof occ.norm_disp !== 'number' || !Number.isFinite(occ.norm_disp) || occ.norm_disp < 0) {
-      return { valid: false, error: `occupants[${i}].norm_disp must be a non-negative finite number` };
-    }
-    if (typeof occ.state !== 'string' || !VALID_PERSON_STATES.has(occ.state)) {
-      return { valid: false, error: `occupants[${i}].state must be "calm" or "chaotic"` };
-    }
-
-    occupants.push({
-      id: occ.id,
-      x: occ.x,
-      y: occ.y,
-      norm_disp: Number(occ.norm_disp.toFixed(4)),
-      state: occ.state as 'calm' | 'chaotic',
-    });
-  }
-
   return {
     valid: true,
     packet: {
@@ -155,7 +119,6 @@ export function validateTelemetryPacket(input: unknown): ValidationResult {
       calm_count: obj.calm_count,
       chaotic_count: obj.chaotic_count,
       frame: { width: frame.width, height: frame.height },
-      occupants,
     },
   };
 }

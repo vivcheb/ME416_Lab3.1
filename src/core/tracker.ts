@@ -400,7 +400,7 @@ export class RoomTracker {
       }
     }
 
-    // 7. Build MQTT telemetry packet (Section 6 schema + 0-10 rating)
+    // 7. Build compact MQTT telemetry packet (occupants array omitted to keep payload <200 bytes)
     const packet: TelemetryPacket = {
       timestamp: wallClockIso ?? new Date().toISOString(),
       room_status: this.currentRoomStatus,
@@ -409,13 +409,6 @@ export class RoomTracker {
       calm_count: calmCount,
       chaotic_count: chaoticCount,
       frame: { width: safeW, height: safeH },
-      occupants: confirmedTracks.map((t) => ({
-        id: t.publicId!,
-        x: Math.round(t.smoothedX),
-        y: Math.round(t.smoothedY),
-        norm_disp: Number(t.normDisp.toFixed(3)),
-        state: t.state,
-      })),
     };
 
     return {

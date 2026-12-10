@@ -162,7 +162,7 @@ export function TelemetryConsole({
           <span className="font-mono-tabular text-[11px] text-indigo-700 truncate">{topic}</span>
         </div>
         <p className="text-xs text-slate-500">
-          Integer pixel coordinates in processed frame (un-mirrored, origin top-left), QoS 0,{' '}
+          Compact room summary (<code className="font-mono-tabular">&lt;200 B</code>, no per-person array), QoS 0,{' '}
           <code className="font-mono-tabular">retain: true</code>.
         </p>
 
